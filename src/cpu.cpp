@@ -1,14 +1,19 @@
 #include "cpu.hpp"
 
 #include <algorithm>
+#include <omp.h>
 
-cv::Mat grayscale_cpu(const cv::Mat& bgr, int workers) {
+cv::Mat grayscale_cpu(const cv::Mat& bgr, int workers, int* team_size) {
     CV_Assert(workers > 0);
     CV_Assert(!bgr.empty() && bgr.type() == CV_8UC3);
     cv::Mat gray(bgr.rows, bgr.cols, CV_8UC1);
 
     #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
     for (int y = 0; y < bgr.rows; ++y) {
+        // Only the worker assigned row zero writes the measurement.
+        if (y == 0 && team_size) {
+            *team_size = omp_get_num_threads();
+        }
         const auto* input = bgr.ptr<cv::Vec3b>(y);
         auto* output = gray.ptr<unsigned char>(y);
         for (int x = 0; x < bgr.cols; ++x) {
@@ -21,13 +26,16 @@ cv::Mat grayscale_cpu(const cv::Mat& bgr, int workers) {
     return gray;
 }
 
-cv::Mat blur_cpu(const cv::Mat& gray, int workers) {
+cv::Mat blur_cpu(const cv::Mat& gray, int workers, int* team_size) {
     CV_Assert(workers > 0 && !gray.empty() && gray.type() == CV_8UC1);
     cv::Mat blurred(gray.rows, gray.cols, CV_8UC1);
 
     // Workers share the completed grayscale input and write separate rows.
     #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
     for (int y = 0; y < gray.rows; ++y) {
+        if (y == 0 && team_size) {
+            *team_size = omp_get_num_threads();
+        }
         const auto* above = gray.ptr<unsigned char>(std::max(0, y - 1));
         const auto* middle = gray.ptr<unsigned char>(y);
         const auto* below = gray.ptr<unsigned char>(std::min(gray.rows - 1, y + 1));

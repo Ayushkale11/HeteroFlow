@@ -25,5 +25,20 @@ if(BUILD_TESTING)
     add_test(NAME grayscale_pixels COMMAND cpu_test)
     add_executable(blur_test tests/blur_test.cpp)
     target_link_libraries(blur_test PRIVATE heteroflow_cpu)
-    add_test(NAME blur_and_thread_agreement COMMAND blur_test)
+    add_test(NAME blur_pixels COMMAND blur_test)
+
+    add_executable(thread_test tests/thread_test.cpp)
+    target_link_libraries(thread_test PRIVATE heteroflow_cpu OpenMP::OpenMP_CXX)
+    add_test(NAME blur_and_thread_agreement COMMAND thread_test)
+    set_tests_properties(blur_and_thread_agreement PROPERTIES
+        ENVIRONMENT "OMP_DYNAMIC=FALSE" SKIP_RETURN_CODE 77)
+
+    add_executable(compare_png tests/compare_png.cpp)
+    target_include_directories(compare_png PRIVATE ${OPENCV_INCLUDE_DIR})
+    target_link_libraries(compare_png PRIVATE ${OPENCV_IMGCODECS} ${OPENCV_CORE})
+    add_test(NAME cli_images COMMAND ${CMAKE_COMMAND}
+        "-DPROGRAM=$<TARGET_FILE:heteroflow>"
+        "-DCOMPARE=$<TARGET_FILE:compare_png>"
+        "-DSAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/samples"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.cmake")
 endif()

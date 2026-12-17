@@ -128,7 +128,11 @@ Use a PNG or JPEG as input and choose a separate PNG for the output. The default
 ctest --test-dir build --output-on-failure
 ```
 
-The [grayscale test](tests/cpu_test.cpp) checks six known colors in a cropped image. The [blur test](tests/blur_test.cpp) checks a single pixel, a white dot on black, and an edge. It also compares every output pixel from one and four threads on a 641 × 479 image. The odd height is deliberate. Four workers can’t split 479 rows evenly, so this catches mistakes in how the last few rows are handled.
+The [grayscale test](tests/cpu_test.cpp) checks six known colors in a cropped image. The [blur test](tests/blur_test.cpp) checks a single pixel, a white dot on black, and an edge.
+
+The [threading test](tests/thread_test.cpp) measures the team size inside both operations and compares every output pixel against the single-threaded reference. Four workers can’t split 479 rows evenly, so the 641 × 479 input exercises the last few rows. If OpenMP limits the team to fewer than four workers, CTest marks this check as skipped.
+
+The [command-line test](tests/cli_test.cmake) runs both conversions in a fresh directory, compares the saved PNGs with the samples, and checks that a corrupt input fails without producing an output file.
 
 ## GPU setup for the planned CUDA work
 
