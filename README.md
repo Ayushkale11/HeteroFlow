@@ -1,10 +1,94 @@
 # HeteroFlow
 
-Would a small image finish processing on the CPU before it even reaches the GPU? What if the GPU already has a queue of 4K frames?
+HeteroFlow is a C++17 image processing project built around one question. **For the next image in a batch, which processor can return the finished pixels sooner?**
 
-I’m building HeteroFlow to explore when it makes sense to send image processing work to a GPU. The first step is a CPU implementation I can check future CUDA results against, pixel by pixel.
+A traffic camera might produce a small license plate crop and a full 4K frame at the same time. The CPU can start on the crop immediately. The GPU can process thousands of pixels in parallel, but the frame has to travel there and back. If several frames are already waiting, even a large image might finish sooner on the CPU.
 
-The current C++17 program processes one image at a time. It converts color images to grayscale and can apply a 3 × 3 Gaussian blur. Both operations run with one or four CPU threads.
+I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
+
+**Project status.** The [CPU implementation](src/cpu.cpp) runs grayscale and Gaussian blur on one image with one or four OpenMP threads. The batch pipeline, CUDA kernels, Sobel filter, automatic scheduler, and benchmark suite below describe the planned system. [Run the current build](#try-it-on-ubuntu).
+
+## How a batch moves through HeteroFlow
+
+```mermaid
+flowchart TD
+    A[Folder of PNG and JPEG images] --> B[OpenCV reader]
+    B --> C{Scheduler}
+    C --> D[CPU queue]
+    C --> E[GPU queue]
+    D --> F[OpenMP workers]
+    E --> G[Upload → CUDA kernels → Download]
+    G -->|CUDA failure| D
+    F --> H[Completed image in CPU memory]
+    G -->|Success| H
+    H --> I[PNG writer and CSV log]
+    H --> J[Timing history]
+    J --> C
+```
+
+Each job carries an ID, a decoded 8-bit BGR image, an operation, and an enqueue time. The scheduler assigns the whole image to one device. That lets the CPU work on a crop while the GPU processes a different frame. The ID keeps each result paired with its input even when jobs finish out of order.
+
+The queues have a size limit so a burst of large images can’t consume all available memory. The reader pauses when there’s no room. A corrupt file gets an error entry in the log. If CUDA fails, the CPU retries the job using the original input buffer. The writer saves one result per successful job and records any fallback.
+
+## How the scheduler chooses
+
+The finish line is the moment the processed image is back in CPU memory, ready to save. The scheduler estimates the time from now to that point for both devices.
+
+| Path | Estimated time to finish |
+| --- | --- |
+| CPU | Queue wait + CPU processing |
+| GPU | Queue wait + upload + kernel execution + download, including launch and synchronization overhead |
+
+Here’s an example using **illustrative numbers**. The same 4K frame changes destinations when the GPU queue fills up.
+
+| Image | CPU estimate | GPU estimate | Choice |
+| --- | ---: | ---: | --- |
+| Small crop | 0.8 ms | 1.3 ms | CPU |
+| 4K frame, both idle | 18 ms | 8 ms | GPU |
+| 4K frame, GPU busy | 18 ms | 14 ms waiting + 8 ms processing | CPU |
+
+**Calibration.** Group images by operation and pixel count. Warm up both processors, run ten trials per group, and use the median time for each device. Recalibrate periodically so a device that rarely gets selected can become competitive again.
+
+**Queue wait.** Add the estimated time left on the running job to the predicted processing times of the jobs ahead. A single CPU job can use several threads, so the estimate treats the CPU team as one processor.
+
+**Learning from completed jobs.** Update the successful device’s estimate with 80% of the old value and 20% of the latest processing time. An 8 ms estimate followed by a 10 ms sample becomes 8.4 ms. Queue wait stays out of that sample because the scheduler already counts it separately.
+
+**Close calls.** The initial policy favors the CPU when estimates are within 5%, leaving the GPU free for other work. The CPU also handles uncalibrated groups and runs where CUDA is unavailable. The benchmark will test whether that 5% margin helps.
+
+## Image operations
+
+| Operation | Pixel calculation | Correctness check |
+| --- | --- | --- |
+| Grayscale | Round `0.299R + 0.587G + 0.114B` to the nearest integer | Pure red becomes 76 |
+| Gaussian blur | Average a 3 × 3 grayscale neighborhood with weights of 4 at the center, 2 on the sides, and 1 at the corners. Divide the weighted sum by 16 and round. | A white dot on black becomes 64 at the center |
+| Sobel edges | Compute horizontal and vertical grayscale gradients, round their magnitude, and clamp it to 255 | A flat image gives zero. A sharp step produces a bright edge. |
+
+Both neighborhood filters use the nearest valid pixel at the image border. The single-threaded CPU result is the reference for checking every other implementation.
+
+### CPU and CUDA execution
+
+The CPU workers split the output by rows. All workers finish grayscale before blur starts. They can then read neighboring rows from the same grayscale image while writing to separate rows of a new image.
+
+The CUDA design uses one worker, one stream, and reusable device buffers. Each 16 × 16 block assigns one thread per output pixel. A 641 × 479 image needs 41 × 30 blocks, so threads outside the image must skip the output write. For blur and Sobel, the intermediate grayscale image stays on the GPU.
+
+The first optimization to measure is a shared-memory blur. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
+
+## Benchmark plan
+
+The experiment compares four policies on the same shuffled mix of crops, 720p, 1080p, and 4K images. Calibration uses a separate set of images.
+
+| Policy | What it measures |
+| --- | --- |
+| CPU only | Performance of the OpenMP implementation |
+| GPU only | CUDA performance including both transfers |
+| Automatic, processing time only | How well image size and operation predict the best device |
+| Automatic, including queue wait | How much the current load changes the outcome |
+
+Run each policy five times with images arriving individually, then repeat with bursts. Record the hardware, compiler flags, and thread count. Check the output against the CPU reference and investigate differences greater than one intensity level.
+
+The CSV log will capture the job ID, image dimensions, operation, both estimates, selected device, decision reason, queue wait, and measured processing times. Record disk I/O separately. Use CUDA events to break GPU time down by stage and a host clock to measure the full trip.
+
+Report median and 95th-percentile latency from enqueue to completion in CPU memory, plus throughput in images per second. The most useful cases to inspect are the ones where automatic scheduling loses to a fixed policy. The log should show whether the error came from estimating the queue or the processing time.
 
 ## Try it on Ubuntu
 
@@ -38,14 +122,6 @@ The two gray images look almost identical at this scale. Zoom in where the red a
 
 Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. The `blur` option includes grayscale conversion, so you can pass the original color image directly.
 
-## How the CPU work is split
-
-OpenCV handles image files and pixel storage. The [pixel loops](src/cpu.cpp) do the conversion and blur. OpenMP divides the output rows among workers.
-
-Grayscale is straightforward because each output pixel depends on just one input pixel. Blur gets a little more interesting. A worker processing its first row needs the row above it, which another worker may have converted. All workers finish grayscale before blur starts. They then read from the same grayscale image and write to separate rows of a new image.
-
-At the outer edges, the blur repeats the nearest valid pixel. At a boundary between workers, it reads straight across into the neighboring row.
-
 ## Check the results
 
 ```bash
@@ -54,6 +130,8 @@ ctest --test-dir build --output-on-failure
 
 The [grayscale test](tests/cpu_test.cpp) checks six known colors in a cropped image. The [blur test](tests/blur_test.cpp) checks a single pixel, a white dot on black, and an edge. It also compares every output pixel from one and four threads on a 641 × 479 image. The odd height is deliberate. Four workers can’t split 479 rows evenly, so this catches mistakes in how the last few rows are handled.
 
-## Next experiment
+## GPU setup for the planned CUDA work
 
-I’ll implement the same operations in CUDA and measure the time to upload an image, run the kernel, and bring the result back. The goal is to use those measurements and the work already queued on each processor to predict which one will finish the next image first.
+The GPU path will require a CUDA-capable NVIDIA GPU, a compatible driver, and the CUDA Toolkit. Check the driver and compiler with `nvidia-smi` and `nvcc --version`, then verify a small CUDA kernel before collecting timings.
+
+The [project brief](HeteroFlow.docx) includes the full build sequence, filter specifications, and demo plan.
