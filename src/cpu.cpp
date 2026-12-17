@@ -1,0 +1,47 @@
+#include "cpu.hpp"
+
+#include <algorithm>
+
+cv::Mat grayscale_cpu(const cv::Mat& bgr, int workers) {
+    CV_Assert(workers > 0);
+    CV_Assert(!bgr.empty() && bgr.type() == CV_8UC3);
+    cv::Mat gray(bgr.rows, bgr.cols, CV_8UC1);
+
+    #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+    for (int y = 0; y < bgr.rows; ++y) {
+        const auto* input = bgr.ptr<cv::Vec3b>(y);
+        auto* output = gray.ptr<unsigned char>(y);
+        for (int x = 0; x < bgr.cols; ++x) {
+            const auto& pixel = input[x];
+            const int weighted = 114 * pixel[0] + 587 * pixel[1] + 299 * pixel[2];
+            // Round to the nearest whole intensity, including exact half steps.
+            output[x] = static_cast<unsigned char>((weighted + 500) / 1000);
+        }
+    }
+    return gray;
+}
+
+cv::Mat blur_cpu(const cv::Mat& gray, int workers) {
+    CV_Assert(workers > 0 && !gray.empty() && gray.type() == CV_8UC1);
+    cv::Mat blurred(gray.rows, gray.cols, CV_8UC1);
+
+    // Workers share the completed grayscale input and write separate rows.
+    #pragma omp parallel for schedule(static) num_threads(workers) if(workers > 1)
+    for (int y = 0; y < gray.rows; ++y) {
+        const auto* above = gray.ptr<unsigned char>(std::max(0, y - 1));
+        const auto* middle = gray.ptr<unsigned char>(y);
+        const auto* below = gray.ptr<unsigned char>(std::min(gray.rows - 1, y + 1));
+        auto* output = blurred.ptr<unsigned char>(y);
+
+        for (int x = 0; x < gray.cols; ++x) {
+            const int left = std::max(0, x - 1);
+            const int right = std::min(gray.cols - 1, x + 1);
+            const int top = above[left] + 2 * above[x] + above[right];
+            const int center = middle[left] + 2 * middle[x] + middle[right];
+            const int bottom = below[left] + 2 * below[x] + below[right];
+            // The weights sum to 16. Add half the divisor to round.
+            output[x] = static_cast<unsigned char>((top + 2 * center + bottom + 8) / 16);
+        }
+    }
+    return blurred;
+}
