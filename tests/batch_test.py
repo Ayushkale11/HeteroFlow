@@ -48,7 +48,22 @@ with tempfile.TemporaryDirectory() as directory:
     rows = check_batch(source, root / "disabled", profile, dict(os.environ, CUDA_VISIBLE_DEVICES="-1"))
     assert all(row["backend"] == "cpu" and row["reason"] == "gpu_unavailable" for row in rows)
     assert all(not row["gpu_estimate_ms"] for row in rows)
+    # Week 4 profiles have no Sobel data. The scheduler must still produce edges.
+    edges = root / "edges"
+    subprocess.run([program, "--batch", source, edges, "sobel", "auto", profile], check=True)
+    reference = root / "sobel.png"
+    subprocess.run([program, Path(samples) / "colors.png", reference, "sobel", "1"], check=True)
+    with (edges / "decisions.csv").open(newline="") as log:
+        edge_rows = [row for row in csv.DictReader(log) if row["output"]]
+    assert len(edge_rows) == 12
+    for row in edge_rows:
+        assert row["operation"] == "sobel" and row["reason"] == "uncalibrated"
+        subprocess.run([compare, reference, edges / row["output"]], check=True)
     if cuda == "1":
+        shared = root / "shared.png"
+        subprocess.run([program, Path(samples) / "colors.png", shared, "blur", "gpu-shared"],
+                       check=True)
+        subprocess.run([compare, Path(samples) / "blur.png", shared], check=True)
         rows = check_batch(source, root / "gpu", profile)
         assert rows[0]["backend"] == "gpu" and rows[0]["reason"] == "gpu_sooner"
         profile.write_text(header + "small,320,240,blur,cpu,10,1.04,,,\n"

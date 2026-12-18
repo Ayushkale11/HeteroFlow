@@ -9,23 +9,30 @@
 #include <stdexcept>
 #include <vector>
 
-Measurement measure(const cv::Mat& input, bool blur, Backend backend) {
+Measurement measure(const cv::Mat& input, Operation operation, Backend backend) {
     Measurement result;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    if (backend == Backend::Gpu) {
+    if (backend == Backend::Gpu || backend == Backend::GpuSharedBlur) {
 #ifdef HETEROFLOW_CUDA
-        result.image = process_gpu(input, blur, &result.gpu);
+        const auto kernel = backend == Backend::GpuSharedBlur ? BlurKernel::Shared : BlurKernel::Basic;
+        result.image = process_gpu(input, operation, &result.gpu, kernel);
 #else
         throw std::runtime_error("GPU support requires a build with -DHETEROFLOW_CUDA=ON.");
 #endif
     } else {
         const int workers = backend == Backend::Single ? 1 : 4;
         int gray_workers = 0;
-        int blur_workers = 0;
+        int filter_workers = workers;
         const cv::Mat gray = grayscale_cpu(input, workers, &gray_workers);
-        result.image = blur ? blur_cpu(gray, workers, &blur_workers) : gray;
-        result.cpu_workers = blur ? std::min(gray_workers, blur_workers) : gray_workers;
+        if (operation == Operation::Sobel) {
+            result.image = sobel_cpu(gray, workers, &filter_workers);
+        } else if (operation == Operation::Blur) {
+            result.image = blur_cpu(gray, workers, &filter_workers);
+        } else {
+            result.image = gray;
+        }
+        result.cpu_workers = std::min(gray_workers, filter_workers);
     }
     result.total_ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     return result;
@@ -49,8 +56,9 @@ struct Series {
     Samples total{}, upload{}, kernels{}, download{};
 };
 
-void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group, bool blur) {
-    const cv::Mat reference = measure(input, blur, Backend::Single).image;
+void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group, const std::string& name) {
+    const auto operation = parse_operation(name);
+    const cv::Mat reference = measure(input, operation, Backend::Single).image;
     std::vector<Series> paths{{Backend::Cpu}};
 #ifdef HETEROFLOW_CUDA
     paths.push_back({Backend::Gpu});
@@ -58,7 +66,7 @@ void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group,
     // Round -1 warms each backend. Alternate the first backend on successive rounds.
     for (int trial = -1; trial < trials; ++trial) {
         for (auto& path : paths) {
-            const Measurement sample = measure(input, blur, path.backend);
+            const Measurement sample = measure(input, operation, path.backend);
             if (path.backend == Backend::Cpu && sample.cpu_workers != 4) {
                 throw std::runtime_error("Calibration requires four OpenMP workers");
             }
@@ -84,7 +92,7 @@ void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group,
     for (const auto& path : paths) {
         const bool gpu = path.backend == Backend::Gpu;
         csv << group << ',' << input.cols << ',' << input.rows << ','
-            << (blur ? "blur" : "grayscale") << ',' << (gpu ? "gpu" : "cpu")
+            << name << ',' << (gpu ? "gpu" : "cpu")
             << ',' << trials << ',' << median(path.total) << ',';
         if (gpu) {
             csv << median(path.upload) << ',' << median(path.kernels) << ','
@@ -113,8 +121,9 @@ std::string calibrate() {
                               Group{"large", 3840, 2160}}) {
         cv::Mat input(group.height, group.width, CV_8UC3);
         rng.fill(input, cv::RNG::UNIFORM, 0, 256);
-        calibrate_group(csv, input, group.name, false);
-        calibrate_group(csv, input, group.name, true);
+        for (const auto* name : {"grayscale", "blur", "sobel"}) {
+            calibrate_group(csv, input, group.name, name);
+        }
     }
     return csv.str();
 }

@@ -6,7 +6,7 @@ A traffic camera might produce a small license plate crop and a full 4K frame at
 
 I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
 
-**Project status.** Grayscale and Gaussian blur run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. Sobel filtering and the mixed-workload benchmark suite are planned. [Run the current build](#try-it-on-ubuntu).
+**Project status.** Grayscale, Gaussian blur and Sobel edge detection run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. The mixed-workload benchmark suite is planned. [Run the current build](#try-it-on-ubuntu).
 
 ## How a batch moves through HeteroFlow
 
@@ -67,11 +67,11 @@ Both neighborhood filters use the nearest valid pixel at the image border. The s
 
 ### CPU and CUDA execution
 
-The CPU workers split the output by rows. All workers finish grayscale before blur starts. They can then read neighboring rows from the same grayscale image while writing to separate rows of a new image.
+The CPU workers split the output by rows. All workers finish grayscale before blur or Sobel starts. They can then read neighboring rows from the same grayscale image while writing to separate rows of a new image.
 
 The CUDA design uses one worker, one stream, and reusable device buffers. Each 16 × 16 block assigns one thread per output pixel. A 641 × 479 image needs 41 × 30 blocks, so threads outside the image must skip the output write. For blur and Sobel, the intermediate grayscale image stays on the GPU.
 
-The first optimization to measure is a shared-memory blur. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
+GPU Sobel and the optional shared-memory blur use an 18 � 18 tile for each 16 � 16 block. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
 
 ## Benchmark plan
 
@@ -101,11 +101,12 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 2
 ```
 
-Run both operations on the included color bars. The results go into the build directory so you can compare them with the samples below.
+Run all three operations on the included color bars. The results go into the build directory so you can compare them with the samples below.
 
 ```bash
 ./build/heteroflow samples/colors.png build/gray.png
 ./build/heteroflow samples/colors.png build/blur.png blur 4
+./build/heteroflow samples/colors.png build/sobel.png sobel 4
 ```
 
 | Input | Grayscale | Gaussian blur |
@@ -117,10 +118,10 @@ The two gray images look almost identical at this scale. Zoom in where the red a
 ## Run it on your own image
 
 ```text
-./build/heteroflow <input-image> <output.png> [grayscale|blur] [1|4|cpu|gpu]
+./build/heteroflow <input-image> <output.png> [grayscale|blur|sobel] [1|4|cpu|gpu]
 ```
 
-Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. Both `cpu` and `4` request four workers. The `blur` option includes grayscale conversion, so you can pass the original color image directly.
+Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. Both `cpu` and `4` request four workers. Both `blur` and `sobel` include grayscale conversion, so you can pass the original color image directly.
 
 ## Check the results
 
@@ -130,7 +131,7 @@ ctest --test-dir build --output-on-failure
 
 The [grayscale test](tests/cpu_test.cpp) checks six known colors in a cropped image. The [blur test](tests/blur_test.cpp) checks a single pixel, a white dot on black, and an edge.
 
-The [threading test](tests/thread_test.cpp) measures the team size inside both operations and compares every output pixel against the single-threaded reference. Four workers can’t split 479 rows evenly, so the 641 × 479 input exercises the last few rows. If OpenMP limits the team to fewer than four workers, CTest marks this check as skipped.
+The [threading test](tests/thread_test.cpp) measures the team size inside all three operations and compares every output pixel against the single-threaded reference. Four workers can’t split 479 rows evenly, so the 641 × 479 input exercises the last few rows. If OpenMP limits the team to fewer than four workers, CTest marks this check as skipped.
 
 The [command-line test](tests/cli_test.cmake) runs both conversions in a fresh directory, compares the saved PNGs with the samples, and checks that a corrupt input fails without producing an output file.
 
@@ -145,10 +146,22 @@ cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release -DHETEROFLOW_CUDA=ON -DCMAKE_
 cmake --build build/gpu -j 3
 ./build/gpu/heteroflow samples/colors.png build/gpu/gray.png grayscale gpu
 ./build/gpu/heteroflow samples/colors.png build/gpu/blur.png blur gpu
+./build/gpu/heteroflow samples/colors.png build/gpu/sobel.png sobel gpu
 ctest --test-dir build/gpu --output-on-failure
 ```
 
-The [GPU test](tests/gpu_test.cpp) checks each pixel against the single-threaded CPU reference for both operations. It includes single-row and single-column crops, a 641 × 479 crop and a 1080p frame. Run `./build/gpu/gpu_test` to see the largest difference and its coordinates for each case.
+The [GPU test](tests/gpu_test.cpp) checks each pixel against the single-threaded CPU reference for all three operations and both blur kernels. It includes single-row and single-column crops, a 641 × 479 crop and a 1080p frame. Run `./build/gpu/gpu_test` to see the largest difference and its coordinates for each case.
+
+### Compare the CUDA blur kernels
+
+```bash
+./build/gpu/heteroflow samples/colors.png build/gpu/shared.png blur gpu-shared
+./build/gpu/blur_benchmark
+```
+
+The [benchmark](src/blur_benchmark.cpp) compares the original and shared-memory blur on the same five inputs. Both use 16 � 16 blocks. After two warm-ups per kernel, it alternates the order for ten trials and checks each result against the CPU. CUDA events measure blur alone. The host timer includes upload, grayscale conversion, blur, synchronization and download.
+
+On the RTX 3050 Laptop GPU the original blur kernel was faster at all five sizes, so it remains the default for GPU blur and calibration. Use `blur gpu-shared` to run the tiled version directly. Sobel uses the tiled kernel on the GPU.
 
 ## Calibrate the processors
 
@@ -157,6 +170,8 @@ Run this in Ubuntu after building with CUDA. The CPU-only build supports the sam
 ```bash
 ./build/gpu/heteroflow --calibrate build/gpu/calibration.csv
 ```
+
+Run calibration again to include Sobel. Profiles created before Sobel support still work for grayscale and blur. Automatic mode uses the CPU for operations missing from the profile.
 
 Pass a CSV filename to protect the previous results. HeteroFlow replaces the file only after the new data has been written and synced successfully. Omit the filename to print the completed CSV to standard output. Shell redirection with `>` truncates an existing file before HeteroFlow starts.
 
@@ -174,7 +189,7 @@ After calibration, run the [scheduler](src/batch.cpp) on a folder of PNG or JPEG
 ./build/gpu/heteroflow --batch samples build/results blur auto build/gpu/calibration.csv
 ```
 
-Choose `grayscale` or `blur` for the batch. Replace `auto` with `cpu` or `gpu` to force a path. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
+Choose `grayscale`, `blur` or `sobel` for the batch. Replace `auto` with `cpu` or `gpu` to force a path. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
 
 The reader sorts filenames and assigns numeric IDs. Up to eight decoded jobs can be in flight. Each successful input produces an ID-named PNG. In `decisions.csv`, match the input filename to the output ID and compare the two predicted finish times. Each prediction includes its queue wait. Blank predictions indicate missing timing information or an unavailable processor. Service time measures processing alone, while latency starts at enqueue and ends when the result reaches CPU memory.
 

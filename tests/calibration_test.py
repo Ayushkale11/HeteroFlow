@@ -24,7 +24,7 @@ def validate(data):
     reader = csv.DictReader(io.StringIO(data))
     assert reader.fieldnames == fields
     backends = ["cpu", "gpu"] if cuda else ["cpu"]
-    remaining = set(itertools.product(sizes, ["grayscale", "blur"], backends))
+    remaining = set(itertools.product(sizes, ["grayscale", "blur", "sobel"], backends))
     for row in reader:
         assert None not in row
         remaining.remove((row["group"], row["operation"], row["backend"]))

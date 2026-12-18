@@ -4,7 +4,7 @@
 #include <array>
 #include <string>
 
-enum class Backend { Single, Cpu, Gpu };
+enum class Backend { Single, Cpu, Gpu, GpuSharedBlur };
 
 struct Measurement {
     cv::Mat image;
@@ -13,7 +13,11 @@ struct Measurement {
     GpuTimes gpu;
 };
 
-Measurement measure(const cv::Mat& input, bool blur, Backend backend);
+Measurement measure(const cv::Mat& input, Operation operation, Backend backend);
+inline Measurement measure(const cv::Mat& input, bool blur, Backend backend) {
+    return measure(input, blur ? Operation::Blur : Operation::Grayscale, backend);
+}
+using Execute = Measurement (*)(const cv::Mat&, Operation, Backend);
 using Samples = std::array<double, 10>;
 double median(Samples values);
 std::string calibrate();

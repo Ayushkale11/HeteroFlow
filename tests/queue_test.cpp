@@ -10,7 +10,7 @@ std::promise<void> cpu_started;
 std::promise<void> gpu_stopped;
 bool inject_failure = false;
 
-Measurement controlled_measure(const cv::Mat& input, bool blur, Backend backend) {
+Measurement controlled_measure(const cv::Mat& input, Operation operation, Backend backend) {
     if (backend == Backend::Cpu) {
         static bool first_cpu = true;
         if (first_cpu) {
@@ -34,11 +34,11 @@ Measurement controlled_measure(const cv::Mat& input, bool blur, Backend backend)
                 gpu_stopped.set_value_at_thread_exit();
                 // Exercise the real CUDA launch error path on the test device.
                 // 65,536 block rows exceed its grid-y limit. The original job stays intact.
-                return measure(cv::Mat::zeros(65536 * 16, 1, CV_8UC3), blur, backend);
+                return measure(cv::Mat::zeros(65536 * 16, 1, CV_8UC3), operation, backend);
             }
         }
     }
-    return measure(input, blur, backend);
+    return measure(input, operation, backend);
 }
 } // namespace
 

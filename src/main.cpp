@@ -69,7 +69,7 @@ int main(int argc, char* argv[]) {
         if (argc >= 2 && std::string(argv[1]) == "--batch") {
             if (argc != 6 && argc != 7) {
                 throw std::runtime_error("Usage: heteroflow --batch <input-dir> <output-dir> "
-                                         "grayscale|blur auto|cpu|gpu [calibration.csv]");
+                                         "grayscale|blur|sobel auto|cpu|gpu [calibration.csv]");
             }
             return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
         }
@@ -85,13 +85,16 @@ int main(int argc, char* argv[]) {
             }
             return 0;
         }
-        if (argc < 3 || argc > 5 || (operation != "grayscale" && operation != "blur") ||
-            (backend != "1" && backend != "4" && backend != "cpu" && backend != "gpu")) {
-            std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur] [1|4|cpu|gpu]\n"
+        if (argc < 3 || argc > 5 ||
+            (backend != "1" && backend != "4" && backend != "cpu" && backend != "gpu" &&
+             !(backend == "gpu-shared" && operation == "blur"))) {
+            std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur|sobel] [1|4|cpu|gpu]\n"
+                         "       heteroflow <input-image> <output.png> blur gpu-shared\n"
                          "       heteroflow --calibrate [output.csv]\n"
-                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur auto|cpu|gpu [calibration.csv]\n";
+                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|cpu|gpu [calibration.csv]\n";
             return 1;
         }
+        const auto filter = parse_operation(operation);
         const std::filesystem::path output(argv[2]);
         if (extension_of(output) != ".png") {
             std::cerr << "Choose a PNG output filename.\n";
@@ -115,10 +118,12 @@ int main(int argc, char* argv[]) {
             mode = Backend::Single;
         } else if (backend == "gpu") {
             mode = Backend::Gpu;
+        } else if (backend == "gpu-shared") {
+            mode = Backend::GpuSharedBlur;
         }
-        const auto result = measure(input, operation == "blur", mode);
+        const auto result = measure(input, filter, mode);
         std::cout << "Processing: " << result.total_ms << " ms\n";
-        if (mode == Backend::Gpu) {
+        if (mode == Backend::Gpu || mode == Backend::GpuSharedBlur) {
             std::cout << "Upload: " << result.gpu.upload_ms << " ms, kernels: "
                       << result.gpu.kernels_ms << " ms, download: " << result.gpu.download_ms << " ms\n";
         } else {

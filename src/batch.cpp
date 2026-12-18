@@ -105,9 +105,9 @@ struct Lane {
 
 class Scheduler {
     Profile profile;
-    const bool blur;
+    const Operation filter;
     const std::string mode;
-    const decltype(&measure) execute;
+    const Execute execute;
     Lane cpu, gpu;
     std::deque<Job> completed;
     std::mutex mutex;
@@ -134,7 +134,7 @@ class Scheduler {
                     std::chrono::duration_cast<Clock::duration>(Milliseconds(service));
                 lock.unlock();
                 try {
-                    job.result = execute(job.input, blur, on_gpu ? Backend::Gpu : Backend::Cpu);
+                    job.result = execute(job.input, filter, on_gpu ? Backend::Gpu : Backend::Cpu);
                 } catch (const std::exception& error) {
                     if (!on_gpu) {
                         throw;
@@ -170,15 +170,15 @@ class Scheduler {
     }
 
 public:
-    Scheduler(Profile costs, bool apply_blur, const std::string& requested, decltype(&measure) run)
-        : profile(std::move(costs)), blur(apply_blur), mode(requested), execute(run) {}
+    Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
+        : profile(std::move(costs)), filter(operation), mode(requested), execute(run) {}
 
     void start() {
         cpu_thread = std::thread(&Scheduler::worker, this, false);
 #ifdef HETEROFLOW_CUDA
         if (mode == "gpu" || (mode == "auto" && !profile.empty())) {
             try {
-                measure(cv::Mat::zeros(16, 16, CV_8UC3), blur, Backend::Gpu);
+                measure(cv::Mat::zeros(16, 16, CV_8UC3), filter, Backend::Gpu);
                 gpu_available = true;
             } catch (const std::exception& error) {
                 std::cerr << "GPU unavailable: " << error.what() << '\n';
@@ -254,9 +254,9 @@ std::string csv_name(const std::string& name) {
 } // namespace
 
 int run_batch(const fs::path& input, const fs::path& output, const std::string& operation,
-              const std::string& mode, const fs::path& profile, decltype(&measure) execute) {
-    if ((operation != "grayscale" && operation != "blur") ||
-        (mode != "auto" && mode != "cpu" && mode != "gpu")) {
+              const std::string& mode, const fs::path& profile, Execute execute) {
+    const auto filter = parse_operation(operation);
+    if (mode != "auto" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
     std::vector<fs::path> files;
@@ -269,7 +269,7 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
     }
     if (files.empty()) throw std::runtime_error("No PNG or JPEG images found");
     std::sort(files.begin(), files.end());
-    Scheduler scheduler(load_profile(profile, operation), operation == "blur", mode, execute);
+    Scheduler scheduler(load_profile(profile, operation), filter, mode, execute);
     scheduler.start();
     if (!fs::create_directories(output)) {
         throw std::runtime_error("Choose a new batch output directory");
