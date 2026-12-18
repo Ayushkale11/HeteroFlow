@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <opencv2/imgcodecs.hpp>
+#include <random>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -21,6 +22,7 @@ namespace fs = std::filesystem;
 namespace {
 using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::duration<double, std::milli>;
+constexpr size_t max_in_flight = 8;
 
 struct Costs {
     double cpu = 0;
@@ -87,6 +89,7 @@ struct Job {
     bool gpu = false;
     Measurement result;
     double latency = 0;
+    double queue_ms = 0;
 };
 
 struct Lane {
@@ -130,7 +133,9 @@ class Scheduler {
                 lane.pending.pop_front();
                 auto& costs = profile.at(job.group);
                 double& service = on_gpu ? costs.gpu : costs.cpu;
-                lane.expected_finish = Clock::now() +
+                const auto started = Clock::now();
+                job.queue_ms = Milliseconds(started - job.enqueued).count();
+                lane.expected_finish = started +
                     std::chrono::duration_cast<Clock::duration>(Milliseconds(service));
                 lock.unlock();
                 try {
@@ -158,7 +163,9 @@ class Scheduler {
                 lock.lock();
                 lane.expected_finish = {};
                 const double sample = job.result.total_ms;
-                service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
+                if (job.id != 0) {
+                    service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
+                }
                 completed.push_back(std::move(job));
                 changed.notify_all();
             }
@@ -176,7 +183,7 @@ public:
     void start() {
         cpu_thread = std::thread(&Scheduler::worker, this, false);
 #ifdef HETEROFLOW_CUDA
-        if (mode == "gpu" || (mode == "auto" && !profile.empty())) {
+        if (mode == "gpu" || (mode != "cpu" && !profile.empty())) {
             try {
                 measure(cv::Mat::zeros(16, 16, CV_8UC3), filter, Backend::Gpu);
                 gpu_available = true;
@@ -189,6 +196,31 @@ public:
             gpu_thread = std::thread(&Scheduler::worker, this, true);
         } else if (mode == "gpu") {
             throw std::runtime_error("Forced GPU mode requires a working CUDA device");
+        }
+    }
+
+    // Warm the actual worker threads and their thread-local buffers before timing.
+    void warm_up(const cv::Mat& largest) {
+        if (mode != "cpu" && !gpu_available) {
+            throw std::runtime_error("Benchmark requires a working CUDA device");
+        }
+        for (bool on_gpu : {false, true}) {
+            if ((on_gpu && mode == "cpu") || (!on_gpu && mode == "gpu")) continue;
+            Job job;
+            job.input = largest;
+            job.group = group_for(largest.total());
+            job.gpu = on_gpu;
+            job.enqueued = Clock::now();
+            {
+                std::lock_guard lock(mutex);
+                auto& lane = on_gpu ? gpu : cpu;
+                lane.pending.push_back(std::move(job));
+            }
+            changed.notify_all();
+            auto done = take();
+            if (done.gpu != on_gpu || (!on_gpu && done.result.cpu_workers != 4)) {
+                throw std::runtime_error("Benchmark warm-up failed");
+            }
         }
     }
 
@@ -209,12 +241,15 @@ public:
         job.enqueued = Clock::now();
         job.wait.cpu = cpu.wait_ms(job.enqueued, profile, false);
         job.wait.gpu = gpu.wait_ms(job.enqueued, profile, true);
-        if (cost.cpu > 0) job.estimate.cpu = job.wait.cpu + cost.cpu;
-        if (gpu_available && cost.gpu > 0) job.estimate.gpu = job.wait.gpu + cost.gpu;
+        const bool ignore_wait = mode == "service";
+        if (cost.cpu > 0) job.estimate.cpu = cost.cpu + (ignore_wait ? 0 : job.wait.cpu);
+        if (gpu_available && cost.gpu > 0) {
+            job.estimate.gpu = cost.gpu + (ignore_wait ? 0 : job.wait.gpu);
+        }
 
         if (mode == "cpu") {
             job.reason = "forced_cpu";
-        } else if (mode == "auto" && !cost.gpu) {
+        } else if ((mode == "auto" || ignore_wait) && !cost.gpu) {
             job.reason = "uncalibrated";
         } else if (!gpu_available) {
             job.reason = "gpu_unavailable";
@@ -256,7 +291,7 @@ std::string csv_name(const std::string& name) {
 int run_batch(const fs::path& input, const fs::path& output, const std::string& operation,
               const std::string& mode, const fs::path& profile, Execute execute) {
     const auto filter = parse_operation(operation);
-    if (mode != "auto" && mode != "cpu" && mode != "gpu") {
+    if (mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
     std::vector<fs::path> files;
@@ -296,7 +331,6 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
             << job.result.total_ms << ',' << job.latency << ',' << filename << '\n';
         --outstanding;
     };
-    constexpr size_t max_in_flight = 8;
     for (size_t i = 0; i < files.size(); ++i) {
         if (outstanding == max_in_flight) save_next();
         Job job;
@@ -321,4 +355,124 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
     std::cout << "Saved " << files.size() - skipped << " images, skipped " << skipped
               << ". Log: " << output / "decisions.csv" << '\n';
     return skipped == files.size() ? 1 : 0;
+}
+
+namespace {
+void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& references,
+                   const Profile& profile, const std::string& operation, const std::string& mode,
+                   size_t window, int repeat, std::ostream& jobs, std::ostream& runs) {
+    Scheduler scheduler(profile, parse_operation(operation), mode, measure);
+    scheduler.start();
+    const auto largest = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) {
+        return a.total() < b.total();
+    });
+    scheduler.warm_up(*largest);
+
+    std::vector<Job> finished;
+    finished.reserve(images.size());
+    const auto start = Clock::now();
+    for (size_t i = 0; i < images.size(); ++i) {
+        if (i - finished.size() == window) {
+            finished.push_back(scheduler.take());
+        }
+        Job job;
+        job.id = i + 1;
+        job.input = images[i];
+        job.group = group_for(images[i].total());
+        scheduler.submit(std::move(job));
+    }
+    while (finished.size() < images.size()) {
+        finished.push_back(scheduler.take());
+    }
+    const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+
+    // Validation, sorting, and CSV writes are outside the timed region.
+    const char* workload = window == 1 ? "serial" : "burst";
+    std::vector<double> latencies;
+    size_t gpu_jobs = 0;
+    for (const auto& job : finished) {
+        if (job.reason == "cuda_fallback" || job.reason == "gpu_unavailable" ||
+            (!job.gpu && job.result.cpu_workers != 4)) {
+            throw std::runtime_error("Processor availability changed during benchmark");
+        }
+        if (cv::countNonZero(job.result.image != references.at(job.id - 1))) {
+            throw std::runtime_error("Benchmark output differs from CPU reference");
+        }
+        latencies.push_back(job.latency);
+        gpu_jobs += job.gpu;
+        jobs << operation << ',' << workload << ',' << mode << ',' << repeat << ','
+             << job.id << ',' << job.input.cols << ',' << job.input.rows << ','
+             << job.wait.cpu << ',' << job.wait.gpu << ',' << job.estimate.cpu << ',';
+        if (job.estimate.gpu > 0) jobs << job.estimate.gpu;
+        jobs << ',' << (job.gpu ? "gpu" : "cpu") << ',' << job.reason << ','
+             << job.queue_ms << ',' << job.result.total_ms << ',' << job.latency << '\n';
+    }
+    std::sort(latencies.begin(), latencies.end());
+    const auto n = latencies.size();
+    const double p50 = (latencies[(n - 1) / 2] + latencies[n / 2]) / 2;
+    const double p95 = latencies[(95 * n + 99) / 100 - 1];
+    runs << operation << ',' << workload << ',' << mode << ',' << repeat << ',' << n << ','
+         << gpu_jobs << ',' << elapsed << ',' << p50 << ',' << p95 << ',' << n / elapsed << '\n';
+}
+} // namespace
+
+void benchmark(const fs::path& profile, const fs::path& output) {
+    const std::vector<std::string> operations{"grayscale", "blur", "sobel"};
+    std::map<std::string, Profile> profiles;
+    for (const auto& operation : operations) {
+        auto& costs = profiles[operation];
+        costs = load_profile(profile, operation);
+        for (const auto* group : {"small", "medium", "large"}) {
+            if (!costs[group].cpu || !costs[group].gpu) {
+                throw std::runtime_error("Benchmark requires a complete CPU and GPU calibration CSV");
+            }
+        }
+    }
+    if (fs::exists(output)) throw std::runtime_error("Choose a new benchmark output directory");
+
+    // A distinct seed keeps calibration and benchmark inputs separate.
+    cv::RNG pixels(701);
+    std::vector<cv::Mat> images;
+    for (int i = 0; i < 6; ++i) {
+        for (auto size : {cv::Size(321, 239), cv::Size(1280, 720),
+                          cv::Size(1920, 1080), cv::Size(3840, 2160)}) {
+            images.emplace_back(size, CV_8UC3);
+            pixels.fill(images.back(), cv::RNG::UNIFORM, 0, 256);
+        }
+    }
+    std::shuffle(images.begin(), images.end(), std::mt19937(701));
+    std::ostringstream jobs, runs;
+    jobs << std::setprecision(12)
+         << "operation,workload,mode,repeat,id,width,height,cpu_wait_ms,gpu_wait_ms,"
+            "cpu_estimate_ms,gpu_estimate_ms,backend,reason,queue_ms,service_ms,latency_ms\n";
+    runs << std::setprecision(12)
+         << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second\n";
+    for (const auto& operation : operations) {
+        std::vector<cv::Mat> references;
+        for (const auto& image : images) {
+            references.push_back(measure(image, parse_operation(operation), Backend::Single).image);
+        }
+        for (size_t window : {size_t{1}, max_in_flight}) {
+            std::vector<std::string> modes{"cpu", "gpu", "service", "auto"};
+            for (int repeat = 1; repeat <= 5; ++repeat) {
+                for (const auto& mode : modes) {
+                    time_workload(images, references, profiles.at(operation), operation,
+                                  mode, window, repeat, jobs, runs);
+                }
+                std::rotate(modes.begin(), modes.begin() + 1, modes.end());
+            }
+        }
+        std::cout << "Verified " << operation << " across both workloads and all four modes\n";
+    }
+    if (!fs::create_directories(output)) throw std::runtime_error("Output directory already exists");
+    const auto save = [&](const char* name, const std::ostringstream& csv) {
+        std::ofstream file;
+        file.exceptions(std::ios::failbit | std::ios::badbit);
+        file.open(output / name);
+        file << csv.str();
+        file.close();
+    };
+    save("jobs.csv", jobs);
+    save("runs.csv", runs);
+    fs::copy_file(profile, output / "calibration.csv");
 }

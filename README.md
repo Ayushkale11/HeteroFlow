@@ -6,7 +6,7 @@ A traffic camera might produce a small license plate crop and a full 4K frame at
 
 I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
 
-**Project status.** Grayscale, Gaussian blur and Sobel edge detection run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. The mixed-workload benchmark suite is planned. [Run the current build](#try-it-on-ubuntu).
+**Project status.** Grayscale, Gaussian blur and Sobel edge detection run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. [Compare scheduling policies](#compare-scheduling-policies) on mixed image sizes. [Run the current build](#try-it-on-ubuntu).
 
 ## How a batch moves through HeteroFlow
 
@@ -73,7 +73,11 @@ The CUDA design uses one worker, one stream, and reusable device buffers. Each 1
 
 GPU Sobel and the optional shared-memory blur use an 18 × 18 tile for each 16 × 16 block. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
 
-## Benchmark plan
+## Compare scheduling policies
+
+On an Intel Core i7-13650HX and RTX 3050 Laptop GPU, queue-aware scheduling processed 962 blur images/s in bursts, compared with 677 when ignoring queues, 518 on CPU and 499 on GPU. Throughput and latency can favor different policies. For burst grayscale, automatic scheduling reached 1,349 images/s but had a higher p95 latency than CPU alone (10.88 vs 8.97 ms).
+
+[View the comparison chart](benchmarks/week7/comparison.png) · [Inspect the raw measurements, calibration and hardware](benchmarks/week7)
 
 The experiment compares four policies on the same shuffled mix of crops, 720p, 1080p, and 4K images. Calibration uses a separate set of images.
 
@@ -84,11 +88,17 @@ The experiment compares four policies on the same shuffled mix of crops, 720p, 1
 | Automatic, processing time only | How well image size and operation predict the best device |
 | Automatic, including queue wait | How much the current load changes the outcome |
 
-Run each policy five times with images arriving individually, then repeat with bursts. Record the hardware, compiler flags, and thread count. Check the output against the CPU reference and investigate differences greater than one intensity level.
+After the CUDA build, run these commands from the project root. Choose a new results directory. The optional chart command requires Python 3 and Matplotlib.
 
-The CSV log will capture the job ID, image dimensions, operation, both estimates, selected device, decision reason, queue wait, and measured processing times. Record disk I/O separately. Use CUDA events to break GPU time down by stage and a host clock to measure the full trip.
+```bash
+./build/gpu/heteroflow --calibrate build/gpu/profile.csv
+./build/gpu/heteroflow --benchmark build/gpu/profile.csv build/gpu/results
+python3 tools/plot_benchmark.py build/gpu/results
+```
 
-Report median and 95th-percentile latency from enqueue to completion in CPU memory, plus throughput in images per second. The most useful cases to inspect are the ones where automatic scheduling loses to a fixed policy. The log should show whether the error came from estimating the queue or the processing time.
+Each run uses 24 synthetic images in a fixed shuffle, six per size. Each operation runs five times per policy with one job in flight, then five times with up to eight in flight. Policy order rotates. Workers warm up on a 4K frame before timing, with four OpenMP threads on the CPU. Input generation, disk I/O and pixel checks happen outside the timed interval. Every image must match the single-threaded reference.
+
+`jobs.csv` records the two estimates, predicted waits, actual queue delay, service time and enqueue-to-completion latency. `runs.csv` reports median latency, p95 at rank `ceil(0.95 * count)` and throughput in images per elapsed batch second. The chart shows the median of each metric across the five runs. The results directory also contains the calibration used for the experiment.
 
 ## Try it on Ubuntu
 
@@ -189,7 +199,7 @@ After calibration, run the [scheduler](src/batch.cpp) on a folder of PNG or JPEG
 ./build/gpu/heteroflow --batch samples build/results blur auto build/gpu/calibration.csv
 ```
 
-Choose `grayscale`, `blur` or `sobel` for the batch. Replace `auto` with `cpu` or `gpu` to force a path. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
+Choose `grayscale`, `blur` or `sobel` for the batch. Replace `auto` with `cpu` or `gpu` to force a path, or `service` to compare processing costs while ignoring both queue waits. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
 
 The reader sorts filenames and assigns numeric IDs. Up to eight decoded jobs can be in flight. Each successful input produces an ID-named PNG. In `decisions.csv`, match the input filename to the output ID and compare the two predicted finish times. Each prediction includes its queue wait. Blank predictions indicate missing timing information or an unavailable processor. Service time measures processing alone, while latency starts at enqueue and ends when the result reaches CPU memory.
 
