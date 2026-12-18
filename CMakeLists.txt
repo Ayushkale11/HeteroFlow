@@ -17,8 +17,9 @@ target_link_libraries(heteroflow_cpu PUBLIC ${OPENCV_CORE} PRIVATE OpenMP::OpenM
 
 add_library(heteroflow_timing src/timing.cpp)
 target_link_libraries(heteroflow_timing PUBLIC heteroflow_cpu)
-add_executable(heteroflow src/main.cpp)
-target_link_libraries(heteroflow PRIVATE heteroflow_timing ${OPENCV_IMGCODECS})
+find_package(Threads REQUIRED)
+add_executable(heteroflow src/main.cpp src/batch.cpp)
+target_link_libraries(heteroflow PRIVATE heteroflow_timing ${OPENCV_IMGCODECS} Threads::Threads)
 
 option(HETEROFLOW_CUDA "Build the NVIDIA GPU backend" OFF)
 if(HETEROFLOW_CUDA)
@@ -28,7 +29,7 @@ if(HETEROFLOW_CUDA)
     target_include_directories(heteroflow_gpu PUBLIC src ${OPENCV_INCLUDE_DIR})
     target_link_libraries(heteroflow_gpu PUBLIC ${OPENCV_CORE})
     target_link_libraries(heteroflow_timing PRIVATE heteroflow_gpu)
-    target_compile_definitions(heteroflow_timing PRIVATE HETEROFLOW_CUDA)
+    target_compile_definitions(heteroflow_timing PUBLIC HETEROFLOW_CUDA)
 endif()
 
 include(CTest)
@@ -43,6 +44,12 @@ if(BUILD_TESTING)
     set_tests_properties(calibration_csv PROPERTIES ENVIRONMENT "OMP_DYNAMIC=FALSE")
 
     if(HETEROFLOW_CUDA)
+        add_executable(queue_test tests/queue_test.cpp src/batch.cpp)
+        target_link_libraries(queue_test PRIVATE heteroflow_timing ${OPENCV_IMGCODECS} Threads::Threads)
+        add_test(NAME busy_queue_recovery COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>")
+        set_tests_properties(busy_queue_recovery PROPERTIES TIMEOUT 60)
+
         add_executable(gpu_test tests/gpu_test.cpp)
         target_link_libraries(gpu_test PRIVATE heteroflow_cpu heteroflow_gpu)
         add_test(NAME gpu_pixels COMMAND gpu_test)
@@ -64,6 +71,10 @@ if(BUILD_TESTING)
     add_executable(compare_png tests/compare_png.cpp)
     target_include_directories(compare_png PRIVATE ${OPENCV_INCLUDE_DIR})
     target_link_libraries(compare_png PRIVATE ${OPENCV_IMGCODECS} ${OPENCV_CORE})
+    add_test(NAME batch_routing COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/batch_test.py" "$<TARGET_FILE:heteroflow>"
+        "$<TARGET_FILE:compare_png>" "${CMAKE_CURRENT_SOURCE_DIR}/samples" "$<BOOL:${HETEROFLOW_CUDA}>")
+    set_tests_properties(batch_routing PROPERTIES TIMEOUT 90)
     add_test(NAME cli_images COMMAND ${CMAKE_COMMAND}
         "-DPROGRAM=$<TARGET_FILE:heteroflow>"
         "-DCOMPARE=$<TARGET_FILE:compare_png>"

@@ -6,7 +6,7 @@ A traffic camera might produce a small license plate crop and a full 4K frame at
 
 I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
 
-**Project status.** Grayscale and Gaussian blur run on one image using [one or four CPU threads](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Calibration](#calibrate-the-processors) measures both paths. The batch pipeline, Sobel filter, automatic scheduler, and mixed-workload benchmarks are planned. [Run the current build](#try-it-on-ubuntu).
+**Project status.** Grayscale and Gaussian blur run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. Sobel filtering and the mixed-workload benchmark suite are planned. [Run the current build](#try-it-on-ubuntu).
 
 ## How a batch moves through HeteroFlow
 
@@ -165,5 +165,19 @@ The [calibration run](src/timing.cpp) generates reproducible 320 × 240, 1920 ×
 Use `median_total_ms` to compare devices. The steady clock starts after decoding and stops when the output is in CPU memory. File I/O and correctness checks fall outside that interval. A single command-line conversion includes startup costs. Calibration reuses the CUDA context, device buffer, and events after warm-up.
 
 The GPU columns show separate CUDA event medians for upload, kernels, and download. Blur includes both kernels. These medians can sum to a different value than the host total because each column is aggregated independently and the host also measures runtime overhead.
+
+## Process a folder
+
+After calibration, run the [scheduler](src/batch.cpp) on a folder of PNG or JPEG files. Choose a new output directory for each run.
+
+```bash
+./build/gpu/heteroflow --batch samples build/results blur auto build/gpu/calibration.csv
+```
+
+Choose `grayscale` or `blur` for the batch. Replace `auto` with `cpu` or `gpu` to force a path. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
+
+The reader sorts filenames and assigns numeric IDs. Up to eight decoded jobs can be in flight. Each successful input produces an ID-named PNG. In `decisions.csv`, match the input filename to the output ID and compare the two predicted finish times. Each prediction includes its queue wait. Blank predictions indicate missing timing information or an unavailable processor. Service time measures processing alone, while latency starts at enqueue and ends when the result reaches CPU memory.
+
+The initial size groups use pixel count. Small images have up to 640 × 480 pixels, medium images have up to 1920 × 1080, and larger images use the 4K calibration. Timing updates apply within a batch. Rerun calibration to refresh the starting values for future batches.
 
 The [project brief](HeteroFlow.docx) includes the full build sequence, filter specifications, and demo plan.

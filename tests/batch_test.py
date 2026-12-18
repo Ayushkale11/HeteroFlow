@@ -1,0 +1,57 @@
+import csv
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+program, compare, samples, cuda = sys.argv[1:]
+
+
+def check_batch(source, destination, profile, env=None):
+    subprocess.run([program, "--batch", source, destination, "blur", "auto", profile],
+                   check=True, env=env)
+    with (destination / "decisions.csv").open(newline="") as log:
+        rows = list(csv.DictReader(log))
+    assert len(rows) == len(list(source.iterdir()))
+    assert {row["input"] for row in rows} == {p.name for p in source.iterdir()}
+    assert len({row["id"] for row in rows}) == len(rows)
+    valid = []
+    for row in rows:
+        assert None not in row
+        if row["input"] == "bad.png":
+            assert row["reason"] == "decode_error" and not row["output"]
+            continue
+        assert float(row["latency_ms"]) >= float(row["service_ms"]) > 0
+        subprocess.run([compare, Path(samples) / "blur.png", destination / row["output"]],
+                       check=True)
+        valid.append(row)
+    assert len(valid) == len({row["output"] for row in valid}) == 12
+    assert len(list(destination.glob("*.png"))) == 12
+    return sorted(valid, key=lambda row: int(row["id"]))
+
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    source = root / "inputs"
+    source.mkdir()
+    for index in range(12):
+        shutil.copyfile(Path(samples) / "colors.png", source / f'crop,"{index}".PnG')
+    (source / "bad.png").write_bytes(b"broken")
+    profile = root / "calibration.csv"
+    header = ("group,width,height,operation,backend,trials,median_total_ms,"
+              "median_upload_ms,median_kernels_ms,median_download_ms\n")
+    profile.write_text(header + "small,320,240,blur,cpu,10,10,,,\n"
+                       + "small,320,240,blur,gpu,10,1,0.3,0.4,0.3\n")
+    rows = check_batch(source, root / "disabled", profile, dict(os.environ, CUDA_VISIBLE_DEVICES="-1"))
+    assert all(row["backend"] == "cpu" and row["reason"] == "gpu_unavailable" for row in rows)
+    assert all(not row["gpu_estimate_ms"] for row in rows)
+    if cuda == "1":
+        rows = check_batch(source, root / "gpu", profile)
+        assert rows[0]["backend"] == "gpu" and rows[0]["reason"] == "gpu_sooner"
+        profile.write_text(header + "small,320,240,blur,cpu,10,1.04,,,\n"
+                           + "small,320,240,blur,gpu,10,1,0.3,0.4,0.3\n")
+        rows = check_batch(source, root / "close", profile)
+        assert rows[0]["backend"] == "cpu" and rows[0]["reason"] == "within_5_percent"

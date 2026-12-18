@@ -1,4 +1,5 @@
 #include "timing.hpp"
+#include "batch.hpp"
 
 #include <cerrno>
 #include <cctype>
@@ -65,6 +66,13 @@ int main(int argc, char* argv[]) {
     const std::string operation = argc >= 4 ? argv[3] : "grayscale";
     const std::string backend = argc >= 5 ? argv[4] : "1";
     try {
+        if (argc >= 2 && std::string(argv[1]) == "--batch") {
+            if (argc != 6 && argc != 7) {
+                throw std::runtime_error("Usage: heteroflow --batch <input-dir> <output-dir> "
+                                         "grayscale|blur auto|cpu|gpu [calibration.csv]");
+            }
+            return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
+        }
         if (argc >= 2 && std::string(argv[1]) == "--calibrate") {
             if (argc > 3 || (argc == 3 && extension_of(argv[2]) != ".csv")) {
                 throw std::runtime_error("Usage: heteroflow --calibrate [output.csv]");
@@ -80,7 +88,8 @@ int main(int argc, char* argv[]) {
         if (argc < 3 || argc > 5 || (operation != "grayscale" && operation != "blur") ||
             (backend != "1" && backend != "4" && backend != "cpu" && backend != "gpu")) {
             std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur] [1|4|cpu|gpu]\n"
-                         "       heteroflow --calibrate [output.csv]\n";
+                         "       heteroflow --calibrate [output.csv]\n"
+                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur auto|cpu|gpu [calibration.csv]\n";
             return 1;
         }
         const std::filesystem::path output(argv[2]);
