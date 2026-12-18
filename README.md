@@ -71,7 +71,7 @@ The CPU workers split the output by rows. All workers finish grayscale before bl
 
 The CUDA design uses one worker, one stream, and reusable device buffers. Each 16 × 16 block assigns one thread per output pixel. A 641 × 479 image needs 41 × 30 blocks, so threads outside the image must skip the output write. For blur and Sobel, the intermediate grayscale image stays on the GPU.
 
-GPU Sobel and the optional shared-memory blur use an 18 � 18 tile for each 16 � 16 block. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
+GPU Sobel and the optional shared-memory blur use an 18 × 18 tile for each 16 × 16 block. Each block loads its tile and a one-pixel border so neighboring threads can reuse pixels. Every thread must reach the synchronization barrier before the block starts computing, including threads beyond the image edge.
 
 ## Benchmark plan
 
@@ -159,7 +159,7 @@ The [GPU test](tests/gpu_test.cpp) checks each pixel against the single-threaded
 ./build/gpu/blur_benchmark
 ```
 
-The [benchmark](src/blur_benchmark.cpp) compares the original and shared-memory blur on the same five inputs. Both use 16 � 16 blocks. After two warm-ups per kernel, it alternates the order for ten trials and checks each result against the CPU. CUDA events measure blur alone. The host timer includes upload, grayscale conversion, blur, synchronization and download.
+The [benchmark](src/blur_benchmark.cpp) compares the original and shared-memory blur on the same five inputs. Both use 16 × 16 blocks. After two warm-ups per kernel, it alternates the order for ten trials and checks each result against the CPU. CUDA events measure blur alone. The host timer includes upload, grayscale conversion, blur, synchronization and download.
 
 On the RTX 3050 Laptop GPU the original blur kernel was faster at all five sizes, so it remains the default for GPU blur and calibration. Use `blur gpu-shared` to run the tiled version directly. Sobel uses the tiled kernel on the GPU.
 
