@@ -6,7 +6,7 @@ A traffic camera might produce a small license plate crop and a full 4K frame at
 
 I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
 
-**Project status.** The [CPU implementation](src/cpu.cpp) runs grayscale and Gaussian blur on one image with one or four OpenMP threads. The batch pipeline, CUDA kernels, Sobel filter, automatic scheduler, and benchmark suite below describe the planned system. [Run the current build](#try-it-on-ubuntu).
+**Project status.** Grayscale and Gaussian blur run on one image using [one or four CPU threads](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Calibration](#calibrate-the-processors) measures both paths. The batch pipeline, Sobel filter, automatic scheduler, and mixed-workload benchmarks are planned. [Run the current build](#try-it-on-ubuntu).
 
 ## How a batch moves through HeteroFlow
 
@@ -96,7 +96,7 @@ These commands work on Ubuntu 22.04, including under WSL 2. Start in the root of
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libopencv-imgcodecs-dev
+sudo apt install build-essential cmake libopencv-imgcodecs-dev python3
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 2
 ```
@@ -117,10 +117,10 @@ The two gray images look almost identical at this scale. Zoom in where the red a
 ## Run it on your own image
 
 ```text
-./build/heteroflow <input-image> <output.png> [grayscale|blur] [1|4]
+./build/heteroflow <input-image> <output.png> [grayscale|blur] [1|4|cpu|gpu]
 ```
 
-Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. The `blur` option includes grayscale conversion, so you can pass the original color image directly.
+Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. Both `cpu` and `4` request four workers. The `blur` option includes grayscale conversion, so you can pass the original color image directly.
 
 ## Check the results
 
@@ -134,8 +134,36 @@ The [threading test](tests/thread_test.cpp) measures the team size inside both o
 
 The [command-line test](tests/cli_test.cmake) runs both conversions in a fresh directory, compares the saved PNGs with the samples, and checks that a corrupt input fails without producing an output file.
 
-## GPU setup for the planned CUDA work
+The [median test](tests/median_test.cpp) checks the two middle values of ten unsorted samples. The [calibration test](tests/calibration_test.py) uses the Python standard library to verify the CSV layout, timing values, trial counts, and behavior after a failed write.
 
-The GPU path will require a CUDA-capable NVIDIA GPU, a compatible driver, and the CUDA Toolkit. Check the driver and compiler with `nvidia-smi` and `nvcc --version`, then verify a small CUDA kernel before collecting timings.
+## Run on an NVIDIA GPU
+
+The optional GPU build requires a CUDA-capable GPU, a compatible driver, and the CUDA Toolkit. The commands below target the RTX 3050 Laptop GPU with CUDA 12.8. For a different GPU, set the architecture to its compute capability without the decimal point.
+
+```bash
+cmake -S . -B build/gpu -DCMAKE_BUILD_TYPE=Release -DHETEROFLOW_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build build/gpu -j 3
+./build/gpu/heteroflow samples/colors.png build/gpu/gray.png grayscale gpu
+./build/gpu/heteroflow samples/colors.png build/gpu/blur.png blur gpu
+ctest --test-dir build/gpu --output-on-failure
+```
+
+The [GPU test](tests/gpu_test.cpp) checks each pixel against the single-threaded CPU reference for both operations. It includes single-row and single-column crops, a 641 × 479 crop and a 1080p frame. Run `./build/gpu/gpu_test` to see the largest difference and its coordinates for each case.
+
+## Calibrate the processors
+
+Run this in Ubuntu after building with CUDA. The CPU-only build supports the same flag and emits CPU rows only.
+
+```bash
+./build/gpu/heteroflow --calibrate build/gpu/calibration.csv
+```
+
+Pass a CSV filename to protect the previous results. HeteroFlow replaces the file only after the new data has been written and synced successfully. Omit the filename to print the completed CSV to standard output. Shell redirection with `>` truncates an existing file before HeteroFlow starts.
+
+The [calibration run](src/timing.cpp) generates reproducible 320 × 240, 1920 × 1080, and 3840 × 2160 images. Each operation gets one warm-up per backend followed by ten measured trials, alternating which backend goes first. Every result must match the single-threaded reference. Calibration requires four OpenMP workers.
+
+Use `median_total_ms` to compare devices. The steady clock starts after decoding and stops when the output is in CPU memory. File I/O and correctness checks fall outside that interval. A single command-line conversion includes startup costs. Calibration reuses the CUDA context, device buffer, and events after warm-up.
+
+The GPU columns show separate CUDA event medians for upload, kernels, and download. Blur includes both kernels. These medians can sum to a different value than the host total because each column is aggregated independently and the host also measures runtime overhead.
 
 The [project brief](HeteroFlow.docx) includes the full build sequence, filter specifications, and demo plan.

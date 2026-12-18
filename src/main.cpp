@@ -1,22 +1,90 @@
-#include "cpu.hpp"
+#include "timing.hpp"
 
+#include <cerrno>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <opencv2/imgcodecs.hpp>
 #include <string>
+#include <stdexcept>
+#include <system_error>
+#include <unistd.h>
+
+namespace {
+std::string extension_of(const std::filesystem::path& path) {
+    auto extension = path.extension().string();
+    for (char& letter : extension) {
+        letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+    }
+    return extension;
+}
+
+// Create the temporary file beside the destination so rename is atomic.
+void save_calibration(const std::filesystem::path& output, const std::string& csv) {
+    const auto status = std::filesystem::symlink_status(output);
+    if (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
+        throw std::runtime_error("Calibration output must be a regular file");
+    }
+    std::string temporary = output.string() + ".tmp.XXXXXX";
+    const int fd = mkstemp(temporary.data());
+    if (fd < 0) {
+        throw std::system_error(errno, std::generic_category(), "Create calibration file");
+    }
+    size_t offset = 0;
+    int error = 0;
+    while (offset < csv.size()) {
+        const auto written = write(fd, csv.data() + offset, csv.size() - offset);
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+        if (written <= 0) {
+            error = written < 0 ? errno : EIO;
+            break;
+        }
+        offset += written;
+    }
+    if (!error && fsync(fd) != 0) {
+        error = errno;
+    }
+    if (close(fd) != 0 && !error) {
+        error = errno;
+    }
+    if (!error && std::rename(temporary.c_str(), output.c_str()) != 0) {
+        error = errno;
+    }
+    if (error) {
+        unlink(temporary.c_str());
+        throw std::system_error(error, std::generic_category(), "Save calibration file");
+    }
+}
+} // namespace
 
 int main(int argc, char* argv[]) {
     const std::string operation = argc >= 4 ? argv[3] : "grayscale";
-    const std::string threads = argc >= 5 ? argv[4] : "1";
-    if (argc < 3 || argc > 5 || (operation != "grayscale" && operation != "blur") ||
-        (threads != "1" && threads != "4")) {
-        std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur] [1|4]\n";
-        return 1;
-    }
-
+    const std::string backend = argc >= 5 ? argv[4] : "1";
     try {
+        if (argc >= 2 && std::string(argv[1]) == "--calibrate") {
+            if (argc > 3 || (argc == 3 && extension_of(argv[2]) != ".csv")) {
+                throw std::runtime_error("Usage: heteroflow --calibrate [output.csv]");
+            }
+            const auto csv = calibrate();
+            if (argc == 3) {
+                save_calibration(argv[2], csv);
+            } else if (!(std::cout << csv << std::flush)) {
+                throw std::runtime_error("Failed to write calibration CSV to standard output");
+            }
+            return 0;
+        }
+        if (argc < 3 || argc > 5 || (operation != "grayscale" && operation != "blur") ||
+            (backend != "1" && backend != "4" && backend != "cpu" && backend != "gpu")) {
+            std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur] [1|4|cpu|gpu]\n"
+                         "       heteroflow --calibrate [output.csv]\n";
+            return 1;
+        }
         const std::filesystem::path output(argv[2]);
-        if (output.extension() != ".png" && output.extension() != ".PNG") {
+        if (extension_of(output) != ".png") {
             std::cerr << "Choose a PNG output filename.\n";
             return 1;
         }
@@ -33,10 +101,21 @@ int main(int argc, char* argv[]) {
         std::cout << "Width: " << input.cols << ", height: " << input.rows
                   << ", channels: " << input.channels() << '\n';
 
-        const int workers = std::stoi(threads);
-        const cv::Mat gray = grayscale_cpu(input, workers);
-        const cv::Mat result = operation == "blur" ? blur_cpu(gray, workers) : gray;
-        if (!cv::imwrite(argv[2], result)) {
+        Backend mode = Backend::Cpu;
+        if (backend == "1") {
+            mode = Backend::Single;
+        } else if (backend == "gpu") {
+            mode = Backend::Gpu;
+        }
+        const auto result = measure(input, operation == "blur", mode);
+        std::cout << "Processing: " << result.total_ms << " ms\n";
+        if (mode == Backend::Gpu) {
+            std::cout << "Upload: " << result.gpu.upload_ms << " ms, kernels: "
+                      << result.gpu.kernels_ms << " ms, download: " << result.gpu.download_ms << " ms\n";
+        } else {
+            std::cout << "CPU workers: " << result.cpu_workers << '\n';
+        }
+        if (!cv::imwrite(argv[2], result.image)) {
             std::cerr << "Cannot write image: " << argv[2] << '\n';
             return 1;
         }
