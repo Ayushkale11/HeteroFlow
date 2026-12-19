@@ -1,4 +1,5 @@
 #include "batch.hpp"
+#include "uncertainty.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -122,6 +123,10 @@ struct Job {
     cv::Mat input;
     Clock::time_point enqueued;
     Costs wait, estimate;
+    uncertainty::Prediction cpu_prediction, gpu_prediction;
+    double decision_us = 0;
+    size_t tick = 0;
+    bool predicted = false;
     bool gpu = false;
     Measurement result;
     double latency = 0;
@@ -131,6 +136,11 @@ struct Job {
 struct Lane {
     std::deque<Job> pending;
     Clock::time_point expected_finish{};
+    uncertainty::Model model;
+
+    size_t state() const {
+        return uncertainty::state(expected_finish != Clock::time_point{}, pending.size());
+    }
 
     double wait_ms(Clock::time_point now, const Profile& profile, bool gpu) const {
         double wait = std::max(0.0, Milliseconds(expected_finish - now).count());
@@ -147,6 +157,8 @@ class Scheduler {
     const Operation filter;
     const std::string mode;
     const Execute execute;
+    const uncertainty::Policy policy;
+    size_t completions = 0;
     Lane cpu, gpu;
     std::deque<Job> completed;
     std::mutex mutex;
@@ -200,6 +212,15 @@ class Scheduler {
                 lane.expected_finish = {};
                 const double sample = job.result.total_ms;
                 if (job.id != 0) {
+                    ++completions;
+                    // The chosen device alone supplies a label. CPU retries include time
+                    // spent on a different lane, so never feed them to the error model.
+                    if (job.predicted && job.reason != "cuda_fallback") {
+                        lane.model.observe(policy, on_gpu ? job.gpu_prediction : job.cpu_prediction,
+                                           on_gpu ? job.wait.gpu : job.wait.cpu,
+                                           on_gpu ? job.estimate.gpu : job.estimate.cpu,
+                                           job.queue_ms, job.latency, completions);
+                    }
                     service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
                 }
                 completed.push_back(std::move(job));
@@ -214,7 +235,8 @@ class Scheduler {
 
 public:
     Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
-        : profile(std::move(costs)), filter(operation), mode(requested), execute(run) {}
+        : profile(std::move(costs)), filter(operation), mode(requested), execute(run),
+          policy(uncertainty::policy(requested)) {}
 
     void start() {
         cpu_thread = std::thread(&Scheduler::worker, this, false);
@@ -283,23 +305,33 @@ public:
             job.estimate.gpu = cost.gpu + (ignore_wait ? 0 : job.wait.gpu);
         }
 
+        job.tick = completions;
+        Costs score = job.estimate;
+        if (policy != uncertainty::Policy::none && gpu_available && cost.paired) {
+            job.predicted = true;
+            const auto size = uncertainty::resolution(job.input.total());
+            job.cpu_prediction = cpu.model.predict(policy, cpu.state(), size, score.cpu, completions);
+            job.gpu_prediction = gpu.model.predict(policy, gpu.state(), size, score.gpu, completions);
+            score = {job.cpu_prediction.score, job.gpu_prediction.score};
+        }
         if (mode == "cpu") {
             job.reason = "forced_cpu";
-        } else if ((mode == "auto" || ignore_wait) && !cost.paired) {
+        } else if (mode != "gpu" && !cost.paired) {
             job.reason = "uncalibrated";
         } else if (!gpu_available) {
             job.reason = "gpu_unavailable";
         } else if (mode == "gpu") {
             job.gpu = true;
             job.reason = "forced_gpu";
-        } else if (job.estimate.cpu <= job.estimate.gpu) {
+        } else if (score.cpu <= score.gpu) {
             job.reason = "cpu_sooner";
-        } else if (job.estimate.cpu <= job.estimate.gpu * 1.05) {
+        } else if (score.cpu <= score.gpu * 1.05) {
             job.reason = "within_5_percent";
         } else {
             job.gpu = true;
             job.reason = "gpu_sooner";
         }
+        job.decision_us = std::chrono::duration<double, std::micro>(Clock::now() - job.enqueued).count();
         auto& lane = job.gpu ? gpu : cpu;
         lane.pending.push_back(std::move(job));
         changed.notify_all();
@@ -315,6 +347,30 @@ public:
     }
 };
 
+void prediction_header(std::ostream& out) {
+    out << ",decision_us,completed";
+    for (const auto* device : {"cpu", "gpu"}) {
+        for (const auto* field : {"state", "score_ms", "wait_margin_ms", "wait_source", "wait_age",
+                                  "work_margin_ms", "work_source", "work_age", "total_margin_ms",
+                                  "total_source", "total_age"}) {
+            out << ',' << device << '_' << field;
+        }
+    }
+}
+
+void prediction_fields(std::ostream& out, const Job& job) {
+    out << ',' << job.decision_us << ',' << job.tick;
+    if (!job.predicted) {
+        out << std::string(22, ',');
+        return;
+    }
+    for (const auto* p : {&job.cpu_prediction, &job.gpu_prediction}) {
+        out << ',' << p->queue << ',' << p->score;
+        for (auto margin : {p->wait, p->work, p->total})
+            out << ',' << margin.ms << ',' << margin.source << ',' << margin.age;
+    }
+}
+
 std::string csv_name(const std::string& name) {
     std::ostringstream out;
     out << std::quoted(name, '"', '"');
@@ -325,7 +381,8 @@ std::string csv_name(const std::string& name) {
 int run_batch(const fs::path& input, const fs::path& output, const std::string& operation,
               const std::string& mode, const fs::path& profile, Execute execute) {
     const auto filter = parse_operation(operation);
-    if (mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
+    const bool research = uncertainty::policy(mode) != uncertainty::Policy::none;
+    if (!research && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
     std::vector<fs::path> files;
@@ -347,7 +404,12 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
     log.exceptions(std::ios::failbit | std::ios::badbit);
     log.open(output / "decisions.csv");
     log << "id,input,width,height,operation,cpu_wait_ms,gpu_wait_ms,cpu_estimate_ms,"
-           "gpu_estimate_ms,backend,reason,service_ms,latency_ms,output\n";
+           "gpu_estimate_ms,backend,reason,service_ms,latency_ms,output";
+    if (research) {
+        log << std::setprecision(12) << ",queue_ms";
+        prediction_header(log);
+    }
+    log << '\n';
     size_t outstanding = 0;
     size_t skipped = 0;
     auto save_next = [&] {
@@ -362,7 +424,12 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
         log << ',';
         if (job.estimate.gpu) log << job.estimate.gpu;
         log << ',' << (job.gpu ? "gpu" : "cpu") << ',' << job.reason << ','
-            << job.result.total_ms << ',' << job.latency << ',' << filename << '\n';
+            << job.result.total_ms << ',' << job.latency << ',' << filename;
+        if (research) {
+            log << ',' << job.queue_ms;
+            prediction_fields(log, job);
+        }
+        log << '\n';
         --outstanding;
     };
     for (size_t i = 0; i < files.size(); ++i) {
@@ -376,7 +443,9 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
             std::cerr << error.what() << '\n';
         }
         if (job.input.empty()) {
-            log << job.id << ',' << csv_name(job.name) << ",,," << operation << ",,,,,,decode_error,,,\n";
+            log << job.id << ',' << csv_name(job.name) << ",,," << operation << ",,,,,,decode_error,,,";
+            if (research) log << std::string(25, ',');
+            log << '\n';
             ++skipped;
             continue;
         }
@@ -394,7 +463,7 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
 namespace {
 void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& references,
                    const Profile& profile, const std::string& operation, const std::string& mode,
-                   size_t window, int repeat, std::ostream& jobs, std::ostream& runs) {
+                   size_t window, int repeat, std::ostream& jobs, std::ostream& runs, bool research) {
     Scheduler scheduler(profile, parse_operation(operation), mode, measure);
     scheduler.start();
     const auto largest = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) {
@@ -439,7 +508,9 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
              << job.wait.cpu << ',' << job.wait.gpu << ',' << job.estimate.cpu << ',';
         if (job.estimate.gpu > 0) jobs << job.estimate.gpu;
         jobs << ',' << (job.gpu ? "gpu" : "cpu") << ',' << job.reason << ','
-             << job.queue_ms << ',' << job.result.total_ms << ',' << job.latency << '\n';
+             << job.queue_ms << ',' << job.result.total_ms << ',' << job.latency;
+        if (research) prediction_fields(jobs, job);
+        jobs << '\n';
     }
     std::sort(latencies.begin(), latencies.end());
     const auto n = latencies.size();
@@ -450,7 +521,7 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 }
 } // namespace
 
-void benchmark(const fs::path& profile, const fs::path& output) {
+void benchmark(const fs::path& profile, const fs::path& output, bool research) {
     const std::vector<std::string> operations{"grayscale", "blur", "sobel"};
     std::map<std::string, Profile> profiles;
     for (const auto& operation : operations) {
@@ -478,7 +549,9 @@ void benchmark(const fs::path& profile, const fs::path& output) {
     std::ostringstream jobs, runs;
     jobs << std::setprecision(12)
          << "operation,workload,mode,repeat,id,width,height,cpu_wait_ms,gpu_wait_ms,"
-            "cpu_estimate_ms,gpu_estimate_ms,backend,reason,queue_ms,service_ms,latency_ms\n";
+            "cpu_estimate_ms,gpu_estimate_ms,backend,reason,queue_ms,service_ms,latency_ms";
+    if (research) prediction_header(jobs);
+    jobs << '\n';
     runs << std::setprecision(12)
          << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second\n";
     for (const auto& operation : operations) {
@@ -486,12 +559,33 @@ void benchmark(const fs::path& profile, const fs::path& output) {
         for (const auto& image : images) {
             references.push_back(measure(image, parse_operation(operation), Backend::Single).image);
         }
+        if (research) {
+            // Reuse read-only inputs and references to keep memory bounded.
+            std::vector<std::string> policies{"auto", "total-error", "wait-only", "work-only", "adaptive"};
+            for (int trial = 1; trial <= 5; ++trial) {
+                std::vector<size_t> order;
+                for (int copy = 0; copy < 10; ++copy)
+                    for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
+                std::shuffle(order.begin(), order.end(), std::mt19937(1000 + trial));
+                std::vector<cv::Mat> inputs, expected;
+                for (size_t i : order) {
+                    inputs.push_back(images[i]);
+                    expected.push_back(references[i]);
+                }
+                for (const auto& policy : policies)
+                    time_workload(inputs, expected, profiles.at(operation), operation, policy,
+                                  max_in_flight, trial, jobs, runs, true);
+                std::rotate(policies.begin(), policies.begin() + 1, policies.end());
+            }
+            std::cout << "Verified " << operation << " across five scheduling policies\n";
+            continue;
+        }
         for (size_t window : {size_t{1}, max_in_flight}) {
             std::vector<std::string> modes{"cpu", "gpu", "service", "auto"};
             for (int repeat = 1; repeat <= 5; ++repeat) {
                 for (const auto& mode : modes) {
                     time_workload(images, references, profiles.at(operation), operation,
-                                  mode, window, repeat, jobs, runs);
+                                  mode, window, repeat, jobs, runs, false);
                 }
                 std::rotate(modes.begin(), modes.begin() + 1, modes.end());
             }

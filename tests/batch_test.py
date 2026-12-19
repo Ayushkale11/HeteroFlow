@@ -10,8 +10,8 @@ import tempfile
 program, compare, samples, cuda = sys.argv[1:]
 
 
-def check_batch(source, destination, profile, env=None):
-    subprocess.run([program, "--batch", source, destination, "blur", "auto", profile],
+def check_batch(source, destination, profile, env=None, mode="auto"):
+    subprocess.run([program, "--batch", source, destination, "blur", mode, profile],
                    check=True, env=env)
     with (destination / "decisions.csv").open(newline="") as log:
         rows = list(csv.DictReader(log))
@@ -20,7 +20,7 @@ def check_batch(source, destination, profile, env=None):
     assert len({row["id"] for row in rows}) == len(rows)
     valid = []
     for row in rows:
-        assert None not in row
+        assert None not in row and None not in row.values()
         if row["input"] == "bad.png":
             assert row["reason"] == "decode_error" and not row["output"]
             continue
@@ -57,6 +57,9 @@ with tempfile.TemporaryDirectory() as directory:
     rows = check_batch(source, root / "disabled", profile, dict(os.environ, CUDA_VISIBLE_DEVICES="-1"))
     assert all(row["backend"] == "cpu" and row["reason"] == "gpu_unavailable" for row in rows)
     assert all(not row["gpu_estimate_ms"] for row in rows)
+    disabled = check_batch(source, root / "adaptive-disabled", profile,
+                           dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), "adaptive")
+    assert all(r["reason"] == "gpu_unavailable" and not r["gpu_score_ms"] for r in disabled)
     # Week 4 profiles have no Sobel data. The scheduler must still produce edges.
     edges = root / "edges"
     subprocess.run([program, "--batch", source, edges, "sobel", "auto", profile], check=True)

@@ -43,23 +43,24 @@ Measurement controlled_measure(const cv::Mat& input, Operation operation, Backen
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 5) return 1;
+    if (argc != 5 && argc != 6) return 1;
     inject_failure = std::string(argv[4]) == "fail";
+    const int count = argc == 6 && !inject_failure ? 80 : 24;
     try {
         const std::filesystem::path input(argv[1]);
         std::filesystem::create_directory(input);
-        for (int id = 1; id <= 24; ++id) {
-            const cv::Mat image(37, 51, CV_8UC3, cv::Scalar::all(id * 7));
+        for (int id = 1; id <= count; ++id) {
+            const cv::Mat image(37, 51, CV_8UC3, cv::Scalar::all(id * 3));
             if (!cv::imwrite((input / std::to_string(100 + id)).string() + ".png", image)) {
                 return 1;
             }
         }
-        const int status = run_batch(input, argv[2], "blur", "auto", argv[3], controlled_measure);
-        for (int id = 1; id <= 24; ++id) {
+        const int status = run_batch(input, argv[2], "blur", argc == 6 ? argv[5] : "auto", argv[3], controlled_measure);
+        for (int id = 1; id <= count; ++id) {
             const auto path = std::filesystem::path(argv[2]) / (std::to_string(id) + ".png");
             const auto result = cv::imread(path.string(), cv::IMREAD_UNCHANGED);
             if (result.size() != cv::Size(51, 37) || result.type() != CV_8UC1 ||
-                cv::countNonZero(result != id * 7)) {
+                cv::countNonZero(result != id * 3)) {
                 throw std::runtime_error("Wrong output for job " + std::to_string(id));
             }
         }

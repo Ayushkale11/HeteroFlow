@@ -77,6 +77,8 @@ GPU Sobel and the optional shared-memory blur use an 18 × 18 tile for each 16 �
 
 ## Compare scheduling policies
 
+For the research extension, see the [Week 9 literature review](research/week9/README.md) and [Week 10 adaptive scheduler and pilot results](research/week10/README.md). The experimental batch modes are `adaptive`, `wait-only`, `work-only` and `total-error`. Use `--benchmark-adaptive` for the longer comparison. The original `auto` policy had lower p95 latency than `adaptive` on all three pilot workloads.
+
 On an Intel Core i7-13650HX and RTX 3050 Laptop GPU, queue-aware scheduling processed 962 blur images/s in bursts, compared with 677 when ignoring queues, 518 on CPU and 499 on GPU. Throughput and latency can favor different policies. For burst grayscale, automatic scheduling reached 1,349 images/s but had a higher p95 latency than CPU alone (10.88 vs 8.97 ms).
 
 [View the comparison chart](benchmarks/week7/comparison.png) · [Inspect the raw measurements, calibration and hardware](benchmarks/week7)
