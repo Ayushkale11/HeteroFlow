@@ -66,18 +66,23 @@ int main(int argc, char* argv[]) {
     const std::string operation = argc >= 4 ? argv[3] : "grayscale";
     const std::string backend = argc >= 5 ? argv[4] : "1";
     try {
-        const bool research = argc >= 2 && std::string(argv[1]) == "--benchmark-adaptive";
-        if (research || (argc >= 2 && std::string(argv[1]) == "--benchmark")) {
+        const std::string command = argc > 1 ? argv[1] : "";
+        if (command == "--benchmark" || command == "--benchmark-adaptive" ||
+            command == "--benchmark-compare" || command == "--benchmark-ready") {
             if (argc != 4) {
-                throw std::runtime_error("Usage: heteroflow --benchmark|--benchmark-adaptive <calibration.csv> <new-dir>");
+                throw std::runtime_error("Usage: heteroflow --benchmark|--benchmark-adaptive|--benchmark-compare|--benchmark-ready <calibration.csv> <new-dir>");
             }
-            benchmark(argv[2], argv[3], research);
+            const auto variant = command == "--benchmark-ready" ? Benchmark::ready :
+                                 command == "--benchmark-compare" ? Benchmark::comparison :
+                                 command == "--benchmark-adaptive" ? Benchmark::adaptive :
+                                                                     Benchmark::original;
+            benchmark(argv[2], argv[3], variant);
             return 0;
         }
         if (argc >= 2 && std::string(argv[1]) == "--batch") {
             if (argc != 6 && argc != 7) {
                 throw std::runtime_error("Usage: heteroflow --batch <input-dir> <output-dir> "
-                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error [calibration.csv]");
+                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready [calibration.csv]");
             }
             return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
         }
@@ -99,8 +104,8 @@ int main(int argc, char* argv[]) {
             std::cerr << "Usage: heteroflow <input-image> <output.png> [grayscale|blur|sobel] [1|4|cpu|gpu]\n"
                          "       heteroflow <input-image> <output.png> blur gpu-shared\n"
                          "       heteroflow --calibrate [output.csv]\n"
-                         "       heteroflow --benchmark|--benchmark-adaptive <calibration.csv> <new-dir>\n"
-                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error [calibration.csv]\n";
+                         "       heteroflow --benchmark|--benchmark-adaptive|--benchmark-compare|--benchmark-ready <calibration.csv> <new-dir>\n"
+                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready [calibration.csv]\n";
             return 1;
         }
         const auto filter = parse_operation(operation);

@@ -51,5 +51,8 @@ int main() {
         combined.observe(Policy::total, p, 1, 9, 5, 9, i);
     }
     check(split.predict(Policy::separate, 2, 0, 9, 32).score == 11);
+    check(split.predict(Policy::balanced, 2, 0, 9, 32).score == 9.5);
+    check(split.predict(Policy::balanced, 2, 0, 1, 32).score == 1.1);
+    check(split.predict(Policy::balanced, 0, 0, 1, 32).score == 1);
     check(combined.predict(Policy::total, 2, 0, 9, 32).score == 9);
 }

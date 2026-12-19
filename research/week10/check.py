@@ -50,6 +50,8 @@ def replay(completions):
         tick = int(job["completed"])
         assert processed <= tick < int(job["id"])
         for event in completions[processed:tick]:
+            if event["reason"].startswith("moved_to_"):
+                continue
             device = event["backend"]
             predicted = float(event[device + "_estimate_ms"])
             predicted_wait = float(event[device + "_wait_ms"])
@@ -65,6 +67,8 @@ def replay(completions):
                 if kind == "wait" and job[device + "_state"] == "0":
                     continue
                 if (job["mode"], kind) not in {("adaptive", "wait"), ("adaptive", "work"),
+                                              ("balanced", "wait"), ("balanced", "work"),
+                                              ("ready", "wait"), ("ready", "work"),
                                               ("wait-only", "wait"), ("work-only", "work"),
                                               ("total-error", "total")}:
                     continue

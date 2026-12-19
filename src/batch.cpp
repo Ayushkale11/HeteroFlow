@@ -127,6 +127,8 @@ struct Job {
     double decision_us = 0;
     size_t tick = 0;
     bool predicted = false;
+    bool moved = false;
+    size_t bypasses = 0;
     bool gpu = false;
     Measurement result;
     double latency = 0;
@@ -167,6 +169,68 @@ class Scheduler {
     bool gpu_available = false;
     std::exception_ptr failure;
     std::thread cpu_thread, gpu_thread;
+
+    // Called with the scheduler lock after this worker completes a real job.
+    // Move only a queued job. Active jobs and their buffers remain untouched.
+    void rebalance(bool on_gpu) {
+        auto& idle = on_gpu ? gpu : cpu;
+        auto& busy = on_gpu ? cpu : gpu;
+        if (!idle.pending.empty() || busy.pending.empty()) return;
+        double finish = std::max(0.0, Milliseconds(busy.expected_finish - Clock::now()).count());
+        for (auto it = busy.pending.begin(); it != busy.pending.end(); ++it) {
+            const auto& cost = profile.at(it->group);
+            finish += on_gpu ? cost.cpu : cost.gpu;
+            const double here = on_gpu ? cost.gpu : cost.cpu;
+            if (!cost.paired || it->moved || here * 1.05 >= finish) continue;
+            it->moved = true;
+            it->gpu = on_gpu;
+            it->reason = on_gpu ? "moved_to_gpu" : "moved_to_cpu";
+            idle.pending.push_back(std::move(*it));
+            busy.pending.erase(it);
+            return;
+        }
+    }
+
+    // Both queues stay in submission order except for the selected job,
+    // which this worker takes immediately under the same lock.
+    void pick_ready(bool on_gpu) {
+        auto& local = on_gpu ? gpu.pending : cpu.pending;
+        auto& remote = on_gpu ? cpu.pending : gpu.pending;
+        if (local.size() + remote.size() < 2) return;
+        size_t i = 0, j = 0;
+        std::deque<Job>* chosen = nullptr;
+        size_t index = 0;
+        Job* oldest = nullptr;
+        double best = 0;
+        while (i + j < 3 && (i < local.size() || j < remote.size())) {
+            const bool own = j == remote.size() ||
+                             (i < local.size() && local[i].id < remote[j].id);
+            auto& queue = own ? local : remote;
+            const size_t k = own ? i++ : j++;
+            auto& job = queue[k];
+            const auto& cost = profile.at(job.group);
+            if (!cost.paired) return;  // Preserve CPU-only routing for missing profiles.
+            if (!oldest) oldest = &job;
+            const double advantage = on_gpu ? cost.cpu / cost.gpu : cost.gpu / cost.cpu;
+            if (advantage > best) {
+                chosen = &queue;
+                index = k;
+                best = advantage;
+            }
+            if (oldest->bypasses >= 2) break;
+        }
+        if (!chosen) return;
+        if (&(*chosen)[index] != oldest) ++oldest->bypasses;
+        if (chosen == &local && index == 0) return;
+        Job job = std::move((*chosen)[index]);
+        chosen->erase(chosen->begin() + index);
+        if (chosen != &local) {
+            job.moved = true;
+            job.gpu = on_gpu;
+            job.reason = on_gpu ? "moved_to_gpu" : "moved_to_cpu";
+        }
+        local.push_front(std::move(job));
+    }
 
     void worker(bool on_gpu) {
         try {
@@ -215,13 +279,17 @@ class Scheduler {
                     ++completions;
                     // The chosen device alone supplies a label. CPU retries include time
                     // spent on a different lane, so never feed them to the error model.
-                    if (job.predicted && job.reason != "cuda_fallback") {
+                    if (job.predicted && !job.moved && job.reason != "cuda_fallback") {
                         lane.model.observe(policy, on_gpu ? job.gpu_prediction : job.cpu_prediction,
                                            on_gpu ? job.wait.gpu : job.wait.cpu,
                                            on_gpu ? job.estimate.gpu : job.estimate.cpu,
                                            job.queue_ms, job.latency, completions);
                     }
                     service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
+                }
+                if (job.id && policy == uncertainty::Policy::balanced && gpu_available) {
+                    if (mode == "ready") pick_ready(on_gpu);
+                    else rebalance(on_gpu);
                 }
                 completed.push_back(std::move(job));
                 changed.notify_all();
@@ -236,7 +304,20 @@ class Scheduler {
 public:
     Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
         : profile(std::move(costs)), filter(operation), mode(requested), execute(run),
-          policy(uncertainty::policy(requested)) {}
+          policy(uncertainty::policy(requested)) {
+        if ((mode == "split" || policy == uncertainty::Policy::balanced) && profile.count("medium")) {
+            // Interpolate 720p between the measured 240p and 1080p anchors.
+            // With only the medium pair, start from it and learn independently.
+            auto hd = profile.at("medium");
+            if (hd.paired && profile.count("small") && profile.at("small").paired) {
+                const auto& small = profile.at("small");
+                constexpr double fraction = (1280.0*720 - 320*240) / (1920*1080 - 320*240);
+                hd.cpu = small.cpu + fraction * (hd.cpu - small.cpu);
+                hd.gpu = small.gpu + fraction * (hd.gpu - small.gpu);
+            }
+            profile.emplace("hd", hd);
+        }
+    }
 
     void start() {
         cpu_thread = std::thread(&Scheduler::worker, this, false);
@@ -295,6 +376,8 @@ public:
     void submit(Job job) {
         std::lock_guard lock(mutex);
         if (failure) std::rethrow_exception(failure);
+        if ((mode == "split" || policy == uncertainty::Policy::balanced) &&
+            uncertainty::resolution(job.input.total()) == 1) job.group = "hd";
         const auto& cost = profile[job.group];
         job.enqueued = Clock::now();
         job.wait.cpu = cpu.wait_ms(job.enqueued, profile, false);
@@ -382,7 +465,7 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
               const std::string& mode, const fs::path& profile, Execute execute) {
     const auto filter = parse_operation(operation);
     const bool research = uncertainty::policy(mode) != uncertainty::Policy::none;
-    if (!research && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
+    if (!research && mode != "split" && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
     std::vector<fs::path> files;
@@ -521,7 +604,10 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 }
 } // namespace
 
-void benchmark(const fs::path& profile, const fs::path& output, bool research) {
+void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant) {
+    const bool research = variant != Benchmark::original;
+    const bool ready = variant == Benchmark::ready;
+    const bool compare = variant == Benchmark::comparison || ready;
     const std::vector<std::string> operations{"grayscale", "blur", "sobel"};
     std::map<std::string, Profile> profiles;
     for (const auto& operation : operations) {
@@ -562,11 +648,14 @@ void benchmark(const fs::path& profile, const fs::path& output, bool research) {
         if (research) {
             // Reuse read-only inputs and references to keep memory bounded.
             std::vector<std::string> policies{"auto", "total-error", "wait-only", "work-only", "adaptive"};
-            for (int trial = 1; trial <= 5; ++trial) {
+            if (compare) policies = {"auto", "adaptive", "total-error", "split", "balanced"};
+            if (ready) policies = {"auto", "adaptive", "total-error", "balanced", "ready"};
+            const int trials = compare ? 10 : 5;
+            for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < 10; ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                std::shuffle(order.begin(), order.end(), std::mt19937(1000 + trial));
+                std::shuffle(order.begin(), order.end(), std::mt19937((ready ? 12000 : compare ? 11000 : 1000) + trial));
                 std::vector<cv::Mat> inputs, expected;
                 for (size_t i : order) {
                     inputs.push_back(images[i]);

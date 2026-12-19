@@ -3,7 +3,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
+import zlib
 import tempfile
 
 
@@ -60,6 +62,35 @@ with tempfile.TemporaryDirectory() as directory:
     disabled = check_batch(source, root / "adaptive-disabled", profile,
                            dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), "adaptive")
     assert all(r["reason"] == "gpu_unavailable" and not r["gpu_score_ms"] for r in disabled)
+    balanced = check_batch(source, root / "balanced-disabled", profile,
+                           dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), "balanced")
+    assert all(r["reason"] == "gpu_unavailable" and not r["gpu_score_ms"] for r in balanced)
+    ready = check_batch(source, root / "ready-disabled", profile,
+                        dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), "ready")
+    assert all(r["reason"] == "gpu_unavailable" and not r["gpu_score_ms"] for r in ready)
+    # A 720p row must interpolate the CPU anchors even without CUDA.
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data)))
+
+    hd = root / "hd"
+    hd.mkdir()
+    dimensions = struct.pack(">IIBBBBB", 1280, 720, 8, 2, 0, 0, 0)
+    (hd / "test.png").write_bytes(bytes.fromhex("89504e470d0a1a0a") +
+                                  chunk(b"IHDR", dimensions) +
+                                  chunk(b"IDAT", zlib.compress(bytes((1280 * 3 + 1) * 720))) +
+                                  chunk(b"IEND", b""))
+    anchors = root / "anchors.csv"
+    anchors.write_text(header + cpu + gpu + "medium,1920,1080,blur,cpu,10,36,,,\n"
+                       + "medium,1920,1080,blur,gpu,10,8,1,6,1\n")
+    for mode in ("auto", "split", "balanced", "ready"):
+        dest = root / ("hd-" + mode)
+        subprocess.run([program, "--batch", hd, dest, "blur", mode, anchors],
+                       env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
+        with (dest / "decisions.csv").open() as log:
+            row = next(csv.DictReader(log))
+        assert float(row["cpu_estimate_ms"]) == (36 if mode == "auto" else 21)
+        assert row["backend"] == "cpu"
     # Week 4 profiles have no Sobel data. The scheduler must still produce edges.
     edges = root / "edges"
     subprocess.run([program, "--batch", source, edges, "sobel", "auto", profile], check=True)

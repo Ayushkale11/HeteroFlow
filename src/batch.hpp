@@ -5,7 +5,8 @@
 #include <filesystem>
 #include <string>
 
-void benchmark(const std::filesystem::path& profile, const std::filesystem::path& output, bool research = false);
+enum class Benchmark { original, adaptive, comparison, ready };
+void benchmark(const std::filesystem::path& profile, const std::filesystem::path& output, Benchmark variant = Benchmark::original);
 
 int run_batch(const std::filesystem::path& input, const std::filesystem::path& output,
               const std::string& operation, const std::string& mode,

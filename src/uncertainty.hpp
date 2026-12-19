@@ -8,9 +8,10 @@
 
 namespace uncertainty {
 
-enum class Policy { none, separate, wait, work, total };
+enum class Policy { none, balanced, separate, wait, work, total };
 
 inline Policy policy(const std::string& mode) {
+    if (mode == "balanced" || mode == "ready") return Policy::balanced;
     if (mode == "adaptive") return Policy::separate;
     if (mode == "wait-only") return Policy::wait;
     if (mode == "work-only") return Policy::work;
@@ -106,7 +107,12 @@ public:
         } else {
             if (queue && mode != Policy::work) p.wait = wait.read(queue, tick);
             if (mode != Policy::wait) p.work = work.read(size, tick);
-            p.score += alpha * p.wait.ms + beta * p.work.ms;
+            if (mode == Policy::balanced) {
+                // Limit the leverage of pooled errors on a short or idle queue.
+                p.score += std::min(0.10 * base, 0.125 * (p.wait.ms + p.work.ms));
+            } else {
+                p.score += alpha * p.wait.ms + beta * p.work.ms;
+            }
         }
         return p;
     }

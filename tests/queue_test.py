@@ -28,7 +28,8 @@ def exercise(root, scenario):
         assert float(row["latency_ms"]) >= float(row["service_ms"]) > 0
     assert float(rows[1]["gpu_wait_ms"]) > 0
     assert float(rows[2]["gpu_estimate_ms"]) > float(rows[2]["cpu_estimate_ms"])
-    assert rows[2]["reason"] == "cpu_sooner"
+    assert rows[2]["reason"] == "cpu_sooner" or (
+        sys.argv[2:] in (["balanced"], ["ready"]) and rows[2]["reason"] == "moved_to_gpu")
     if sys.argv[2:]:
         assert all(None not in row and None not in row.values() for row in rows)
         assert rows[0]["cpu_wait_margin_ms"] == "0"
@@ -37,14 +38,20 @@ def exercise(root, scenario):
         if scenario == "busy":
             # At least 72 jobs have finished before the last dispatch. One device
             # must have 32 observations for this single resolution.
-            assert "group" in (rows[-1]["cpu_work_source"], rows[-1]["gpu_work_source"])
+            if sys.argv[2:] == ["adaptive"]:
+                assert "group" in (rows[-1]["cpu_work_source"], rows[-1]["gpu_work_source"])
             for row in rows:
                 cpu, gpu = float(row["cpu_score_ms"]), float(row["gpu_score_ms"])
-                assert row["backend"] == ("cpu" if cpu <= 1.05 * gpu else "gpu")
+                initial = "cpu" if cpu <= 1.05 * gpu else "gpu"
+                if row["reason"].startswith("moved_to_"):
+                    assert sys.argv[2:] in (["balanced"], ["ready"])
+                    assert row["backend"] != initial and row["reason"] == "moved_to_" + row["backend"]
+                else:
+                    assert row["backend"] == initial
         if scenario == "fail":
             assert not rows[-1]["gpu_score_ms"]
     if scenario == "busy":
-        assert all(row["backend"] == "gpu" for row in rows[:2])
+        assert all(row["backend"] == "gpu" or row["reason"] == "moved_to_cpu" for row in rows[:2])
         assert all(row["reason"] != "cuda_fallback" for row in rows)
     else:
         assert "Launch grayscale kernel" in run.stderr, run.stderr

@@ -55,7 +55,12 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>")
         add_test(NAME adaptive_queue_recovery COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" adaptive)
-        set_tests_properties(busy_queue_recovery adaptive_queue_recovery PROPERTIES TIMEOUT 60)
+        add_test(NAME balanced_queue_recovery COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" balanced)
+        add_test(NAME ready_queue_recovery COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" ready)
+        set_tests_properties(busy_queue_recovery adaptive_queue_recovery balanced_queue_recovery
+            ready_queue_recovery PROPERTIES TIMEOUT 60)
 
         add_executable(gpu_test tests/gpu_test.cpp)
         target_link_libraries(gpu_test PRIVATE heteroflow_cpu heteroflow_gpu)
