@@ -11,7 +11,7 @@ namespace uncertainty {
 enum class Policy { none, balanced, separate, wait, work, total };
 
 inline Policy policy(const std::string& mode) {
-    if (mode == "balanced" || mode == "ready" || mode == "guarded" || mode == "dynamic") return Policy::balanced;
+    if (mode == "balanced" || mode == "ready" || mode == "guarded" || mode == "dynamic" || mode == "pixel-dynamic") return Policy::balanced;
     if (mode == "adaptive") return Policy::separate;
     if (mode == "wait-only") return Policy::wait;
     if (mode == "work-only") return Policy::work;

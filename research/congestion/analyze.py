@@ -17,7 +17,8 @@ def p95(values):
     return sorted(values)[math.ceil(.95 * len(values)) - 1]
 
 
-def check(folder):
+def audit(folder, aliases=None):
+    aliases = aliases or {}
     photos = {int(p["id"]): p for p in read(here, "inputs.csv") if p["set"] == folder.name}
     assert len(photos) == 24
     jobs = defaultdict(list)
@@ -26,7 +27,7 @@ def check(folder):
     runs = {(r["operation"],int(r["repeat"]),r["mode"]): r for r in summaries}
     for row in read(folder,"jobs.csv"):
         mode = row["mode"]
-        validate(row)
+        validate(dict(row, mode=aliases.get(mode, mode)))
         p = photos[int(row["photo_id"])]
         assert all(row[k] == p[k] for k in ["width","height"])
         assert int(p["width"]) * int(p["height"]) > 1920 * 1080
@@ -35,7 +36,7 @@ def check(folder):
         if not n:
             assert float(row["last_factor"]) == 0
         if n:
-            assert mode in ("guarded","dynamic")
+            assert aliases.get(mode, mode) in ("guarded","dynamic")
             assert 0.65 <= float(row["last_factor"]) <= 1.35
             if mode == "guarded":
                 assert float(row["last_factor"]) == 1.05 and a == b == 0
@@ -43,7 +44,7 @@ def check(folder):
     assert len(jobs) == len(runs) == 96
     orders = {}
     for key, batch in jobs.items():
-        replay(batch)
+        replay([dict(j, mode=aliases.get(j["mode"], j["mode"])) for j in batch])
         ordered = sorted(batch, key=lambda j: int(j["id"]))
         assert [int(j["id"]) for j in ordered] == list(range(1,97))
         order = tuple(int(j["photo_id"]) for j in ordered)
@@ -58,6 +59,11 @@ def check(folder):
         assert math.isclose(float(r["images_per_second"]),96/float(r["seconds"]))
     assert len(set(orders.values())) == 8
     print(folder.name, "verified jobs",sum(map(len,jobs.values())))
+    return jobs, runs
+
+
+def check(folder):
+    jobs, runs = audit(folder)
     for operation in ("blur","grayscale","sobel"):
         metrics = {}
         for mode in modes:

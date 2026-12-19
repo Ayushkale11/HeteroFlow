@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as directory:
     anchors = root / "anchors.csv"
     anchors.write_text(header + cpu + gpu + "medium,1920,1080,blur,cpu,10,36,,,\n"
                        + "medium,1920,1080,blur,gpu,10,8,1,6,1\n")
-    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic"):
+    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic", "pixel", "pixel-dynamic"):
         dest = root / ("hd-" + mode)
         subprocess.run([program, "--batch", hd, dest, "blur", mode, anchors],
                        env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
@@ -91,6 +91,16 @@ with tempfile.TemporaryDirectory() as directory:
             row = next(csv.DictReader(log))
         assert float(row["cpu_estimate_ms"]) == (36 if mode == "auto" else 21)
         assert row["backend"] == "cpu"
+    # The profile dimensions are user supplied. At 720p the interpolation
+    # fraction is 11/15 between 320x240 and 1280x960, giving 32 ms.
+    anchors.write_text(header + cpu + gpu + "medium,1280,960,blur,cpu,10,40,,,\n"
+                       + "medium,1280,960,blur,gpu,10,8,1,6,1\n")
+    dest = root / "custom-pixels"
+    subprocess.run([program, "--batch", hd, dest, "blur", "pixel", anchors],
+                   env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
+    with (dest / "decisions.csv").open() as log:
+        assert float(next(csv.DictReader(log))["cpu_estimate_ms"]) == 32
+
     # Week 4 profiles have no Sobel data. The scheduler must still produce edges.
     edges = root / "edges"
     subprocess.run([program, "--batch", source, edges, "sobel", "auto", profile], check=True)

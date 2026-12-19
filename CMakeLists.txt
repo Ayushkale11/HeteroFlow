@@ -37,6 +37,9 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(pixel_model_test tests/pixel_model_test.cpp)
+    target_include_directories(pixel_model_test PRIVATE src)
+    add_test(NAME pixel_prediction COMMAND pixel_model_test)
     add_executable(uncertainty_test tests/uncertainty_test.cpp)
     target_include_directories(uncertainty_test PRIVATE src)
     add_test(NAME uncertainty_history COMMAND uncertainty_test)
@@ -63,8 +66,10 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" guarded)
         add_test(NAME dynamic_queue_recovery COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" dynamic)
+        add_test(NAME pixel_queue_recovery COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" pixel-dynamic)
         set_tests_properties(busy_queue_recovery adaptive_queue_recovery balanced_queue_recovery
-            ready_queue_recovery guarded_queue_recovery dynamic_queue_recovery PROPERTIES TIMEOUT 60)
+            ready_queue_recovery guarded_queue_recovery dynamic_queue_recovery pixel_queue_recovery PROPERTIES TIMEOUT 60)
 
         add_executable(gpu_test tests/gpu_test.cpp)
         target_link_libraries(gpu_test PRIVATE heteroflow_cpu heteroflow_gpu)

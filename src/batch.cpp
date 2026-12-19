@@ -1,4 +1,5 @@
 #include "batch.hpp"
+#include "pixel_model.hpp"
 #include "uncertainty.hpp"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ struct Costs {
 };
 struct Calibration : Costs {
     bool paired = false;
+    size_t cpu_pixels = 0, gpu_pixels = 0;
 };
 using Profile = std::map<std::string, Calibration>;
 
@@ -93,7 +95,8 @@ Profile load_profile(const fs::path& path, const std::string& operation) {
         const auto& backend = fields[4];
         const double ms = timing(fields[6]);
         positive(fields[5]);
-        if (ms == 0 || group != group_for(size_t(positive(fields[1])) * positive(fields[2])) ||
+        const size_t area = size_t(positive(fields[1])) * positive(fields[2]);
+        if (ms == 0 || group != group_for(area) ||
             (backend != "gpu" && backend != "cpu")) {
             throw std::runtime_error("Invalid calibration row");
         }
@@ -107,6 +110,7 @@ Profile load_profile(const fs::path& path, const std::string& operation) {
             throw std::runtime_error("Duplicate calibration row");
         }
         cost = ms;
+        (backend == "gpu" ? costs.gpu_pixels : costs.cpu_pixels) = area;
         // Learning a CPU time during this batch cannot complete a partial profile.
         costs.paired = costs.cpu > 0 && costs.gpu > 0;
     }
@@ -123,6 +127,14 @@ struct Job {
     cv::Mat input;
     Clock::time_point enqueued;
     Costs wait, estimate;
+    Costs scale{1, 1};
+
+    Calibration forecast(const Profile& profile) const {
+        auto result = profile.at(group);
+        result.cpu *= scale.cpu;
+        result.gpu *= scale.gpu;
+        return result;
+    }
     uncertainty::Prediction cpu_prediction, gpu_prediction;
     double decision_us = 0;
     size_t tick = 0;
@@ -150,7 +162,7 @@ struct Lane {
     double wait_ms(Clock::time_point now, const Profile& profile, bool gpu) const {
         double wait = std::max(0.0, Milliseconds(expected_finish - now).count());
         for (const auto& job : pending) {
-            const auto& cost = profile.at(job.group);
+            const auto& cost = job.forecast(profile);
             wait += gpu ? cost.gpu : cost.cpu;
         }
         return wait;
@@ -159,6 +171,8 @@ struct Lane {
 
 class Scheduler {
     Profile profile;
+    PixelCurve cpu_curve, gpu_curve;
+    const bool pixel_mode, dynamic_mode;
     const Operation filter;
     const std::string mode;
     const Execute execute;
@@ -181,7 +195,7 @@ class Scheduler {
         if (!idle.pending.empty() || busy.pending.empty()) return;
         double finish = std::max(0.0, Milliseconds(busy.expected_finish - Clock::now()).count());
         for (auto it = busy.pending.begin(); it != busy.pending.end(); ++it) {
-            const auto& cost = profile.at(it->group);
+            const auto& cost = it->forecast(profile);
             finish += on_gpu ? cost.cpu : cost.gpu;
             const double here = on_gpu ? cost.gpu : cost.cpu;
             if (!cost.paired || it->moved || here * 1.05 >= finish) continue;
@@ -211,7 +225,7 @@ class Scheduler {
             auto& queue = own ? local : remote;
             const size_t k = own ? i++ : j++;
             auto& job = queue[k];
-            const auto& cost = profile.at(job.group);
+            const auto& cost = job.forecast(profile);
             if (!cost.paired) return;  // Preserve CPU-only routing for missing profiles.
             if (!oldest) oldest = &job;
             const double advantage = on_gpu ? cost.cpu / cost.gpu : cost.gpu / cost.cpu;
@@ -223,22 +237,22 @@ class Scheduler {
             if (oldest->bypasses >= 2) break;
         }
         if (!chosen) return;
-        if ((mode == "guarded" || mode == "dynamic") && !on_gpu && chosen == &remote) {
+        if ((mode == "guarded" || dynamic_mode) && !on_gpu && chosen == &remote) {
             auto& candidate = remote[index];
             double finish = std::max(0.0, Milliseconds(gpu.expected_finish - Clock::now()).count());
-            for (size_t k = 0; k <= index; ++k) finish += profile.at(remote[k].group).gpu;
-            const auto& cost = profile.at(candidate.group);
+            for (size_t k = 0; k <= index; ++k) finish += remote[k].forecast(profile).gpu;
+            const auto& cost = candidate.forecast(profile);
             const bool fixed = uncertainty::keep_on_gpu(candidate.input.total(), cost.cpu, finish);
             bool keep = fixed;
             if (uncertainty::resolution(candidate.input.total()) == 3) {
                 ++candidate.checks;
                 candidate.last_factor = 1.05;
-                if (mode == "dynamic") {
+                if (dynamic_mode) {
                     double behind = 0, local_work = 0;
                     for (size_t k = index + 1; k < remote.size(); ++k)
-                        behind += profile.at(remote[k].group).gpu;
+                        behind += remote[k].forecast(profile).gpu;
                     for (const auto& queued : local)
-                        local_work += profile.at(queued.group).cpu;
+                        local_work += queued.forecast(profile).cpu;
                     candidate.last_factor = uncertainty::transfer_factor(
                         local_work / cost.cpu, behind / cost.gpu);
                     keep = cost.cpu * candidate.last_factor >= finish;
@@ -277,10 +291,11 @@ class Scheduler {
                 lane.pending.pop_front();
                 auto& costs = profile.at(job.group);
                 double& service = on_gpu ? costs.gpu : costs.cpu;
+                const double scale = on_gpu ? job.scale.gpu : job.scale.cpu;
                 const auto started = Clock::now();
                 job.queue_ms = Milliseconds(started - job.enqueued).count();
                 lane.expected_finish = started +
-                    std::chrono::duration_cast<Clock::duration>(Milliseconds(service));
+                    std::chrono::duration_cast<Clock::duration>(Milliseconds(service * scale));
                 lock.unlock();
                 try {
                     job.result = execute(job.input, filter, on_gpu ? Backend::Gpu : Backend::Cpu);
@@ -317,10 +332,13 @@ class Scheduler {
                                            on_gpu ? job.estimate.gpu : job.estimate.cpu,
                                            job.queue_ms, job.latency, completions);
                     }
-                    service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
+                    // Normalize the observation to the calibration area before the EMA.
+                    // A large image must not inflate the next smaller job's estimate.
+                    const double normalized = sample / scale;
+                    service = service > 0 ? 0.8 * service + 0.2 * normalized : normalized;
                 }
                 if (job.id && policy == uncertainty::Policy::balanced && gpu_available) {
-                    if (mode == "ready" || mode == "guarded" || mode == "dynamic") pick_ready(on_gpu);
+                    if (mode == "ready" || mode == "guarded" || dynamic_mode) pick_ready(on_gpu);
                     else rebalance(on_gpu);
                 }
                 completed.push_back(std::move(job));
@@ -335,9 +353,17 @@ class Scheduler {
 
 public:
     Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
-        : profile(std::move(costs)), filter(operation), mode(requested), execute(run),
+        : profile(std::move(costs)), pixel_mode(requested == "pixel" || requested == "pixel-dynamic"),
+          dynamic_mode(requested == "dynamic" || requested == "pixel-dynamic"),
+          filter(operation), mode(requested), execute(run),
           policy(uncertainty::policy(requested)) {
-        if ((mode == "split" || policy == uncertainty::Policy::balanced) && profile.count("medium")) {
+        if (pixel_mode) {
+            for (const auto& entry : profile) {
+                const auto& point = entry.second;
+                cpu_curve.add(point.cpu_pixels, point.cpu);
+                gpu_curve.add(point.gpu_pixels, point.gpu);
+            }
+        } else if ((mode == "split" || policy == uncertainty::Policy::balanced) && profile.count("medium")) {
             // Interpolate 720p between the measured 240p and 1080p anchors.
             // With only the medium pair, start from it and learn independently.
             auto hd = profile.at("medium");
@@ -408,10 +434,16 @@ public:
     void submit(Job job) {
         std::lock_guard lock(mutex);
         if (failure) std::rethrow_exception(failure);
-        if ((mode == "split" || policy == uncertainty::Policy::balanced) &&
+        if (!pixel_mode && (mode == "split" || policy == uncertainty::Policy::balanced) &&
             uncertainty::resolution(job.input.total()) == 1) job.group = "hd";
-        const auto& cost = profile[job.group];
         job.enqueued = Clock::now();
+        auto cost = profile[job.group];
+        if (pixel_mode) {
+            job.scale = {cpu_curve.factor(job.input.total(), cost.cpu_pixels),
+                         gpu_curve.factor(job.input.total(), cost.gpu_pixels)};
+            cost.cpu *= job.scale.cpu;
+            cost.gpu *= job.scale.gpu;
+        }
         job.wait.cpu = cpu.wait_ms(job.enqueued, profile, false);
         job.wait.gpu = gpu.wait_ms(job.enqueued, profile, true);
         const bool ignore_wait = mode == "service";
@@ -497,7 +529,7 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
               const std::string& mode, const fs::path& profile, Execute execute) {
     const auto filter = parse_operation(operation);
     const bool research = uncertainty::policy(mode) != uncertainty::Policy::none;
-    if (!research && mode != "split" && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
+    if (!research && mode != "pixel" && mode != "split" && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
     std::vector<fs::path> files;
@@ -642,7 +674,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
                const fs::path& photo_dir) {
-    const bool congestion = variant == Benchmark::congestion;
+    const bool pixels = variant == Benchmark::pixels;
+    const bool congestion = variant == Benchmark::congestion || pixels;
     const bool photos = variant == Benchmark::photos || congestion;
     const bool research = variant != Benchmark::original;
     const bool ready = variant == Benchmark::ready;
@@ -701,12 +734,13 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (ready) policies = {"auto", "adaptive", "total-error", "balanced", "ready"};
             if (photos) policies = {"auto", "adaptive", "ready", "guarded"};
             if (congestion) policies = {"auto", "ready", "guarded", "dynamic"};
+            if (pixels) policies = {"auto", "pixel", "dynamic", "pixel-dynamic"};
             const int trials = photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < (congestion ? 4 : 10); ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                std::shuffle(order.begin(), order.end(), std::mt19937((congestion ? 14000 : photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
+                std::shuffle(order.begin(), order.end(), std::mt19937((pixels ? 15000 : congestion ? 14000 : photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
                 std::vector<cv::Mat> inputs, expected;
                 for (size_t i : order) {
                     inputs.push_back(images[i]);

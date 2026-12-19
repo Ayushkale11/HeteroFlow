@@ -79,6 +79,8 @@ GPU Sobel and the optional shared-memory blur use an 18 Ã— 18 tile for each 16 Ã
 
 See the [Gaussian blur investigation](research/blur/README.md) and the [native high-resolution comparison](research/congestion/README.md) for GPU queue measurements. The experimental `guarded` and `dynamic` modes check whether a CPU worker should take a large waiting image from the GPU queue. Use `--benchmark-congestion` to compare both with `auto` and `ready`.
 
+The experimental [pixel-count predictor](research/pixels/README.md) estimates CPU and GPU time from the actual image dimensions and learns from completed jobs. Try `pixel` in place of `auto` or `pixel-dynamic` in place of `dynamic`. The first improved Gaussian blur timing estimates on both native datasets. Throughput gains were inconclusive, so `auto` remains the default recommendation.
+
 The [Week 11 comparison](research/week11/README.md) tests separate 720p estimates (`split`), capped uncertainty adjustments with idle-worker reassignment (`balanced`) and choosing again when a worker finishes (`ready`). Across two experiments, no new policy consistently improved on `auto`. Use `--benchmark-compare` and `--benchmark-ready` to reproduce the two stages.
 
 For the research extension, see the [Week 9 literature review](research/week9/README.md) and [Week 10 adaptive scheduler and pilot results](research/week10/README.md). The experimental batch modes are `adaptive`, `wait-only`, `work-only` and `total-error`. Use `--benchmark-adaptive` for the longer comparison. The original `auto` policy had lower p95 latency than `adaptive` on all three pilot workloads.
