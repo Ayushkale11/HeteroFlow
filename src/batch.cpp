@@ -128,6 +128,7 @@ struct Job {
     size_t tick = 0;
     bool predicted = false;
     bool moved = false;
+    size_t vetoes = 0;
     size_t bypasses = 0;
     bool gpu = false;
     Measurement result;
@@ -220,6 +221,16 @@ class Scheduler {
             if (oldest->bypasses >= 2) break;
         }
         if (!chosen) return;
+        if (mode == "guarded" && !on_gpu && chosen == &remote) {
+            auto& candidate = remote[index];
+            double finish = std::max(0.0, Milliseconds(gpu.expected_finish - Clock::now()).count());
+            for (size_t k = 0; k <= index; ++k) finish += profile.at(remote[k].group).gpu;
+            if (uncertainty::keep_on_gpu(candidate.input.total(), profile.at(candidate.group).cpu, finish)) {
+                ++candidate.vetoes;
+                // Leave it on the GPU. Process our front job or wait for new work.
+                return;
+            }
+        }
         if (&(*chosen)[index] != oldest) ++oldest->bypasses;
         if (chosen == &local && index == 0) return;
         Job job = std::move((*chosen)[index]);
@@ -288,7 +299,7 @@ class Scheduler {
                     service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
                 }
                 if (job.id && policy == uncertainty::Policy::balanced && gpu_available) {
-                    if (mode == "ready") pick_ready(on_gpu);
+                    if (mode == "ready" || mode == "guarded") pick_ready(on_gpu);
                     else rebalance(on_gpu);
                 }
                 completed.push_back(std::move(job));
@@ -546,7 +557,8 @@ int run_batch(const fs::path& input, const fs::path& output, const std::string& 
 namespace {
 void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& references,
                    const Profile& profile, const std::string& operation, const std::string& mode,
-                   size_t window, int repeat, std::ostream& jobs, std::ostream& runs, bool research) {
+                   size_t window, int repeat, std::ostream& jobs, std::ostream& runs, bool research,
+                   const std::vector<size_t>* sources = nullptr) {
     Scheduler scheduler(profile, parse_operation(operation), mode, measure);
     scheduler.start();
     const auto largest = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) {
@@ -593,6 +605,7 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
         jobs << ',' << (job.gpu ? "gpu" : "cpu") << ',' << job.reason << ','
              << job.queue_ms << ',' << job.result.total_ms << ',' << job.latency;
         if (research) prediction_fields(jobs, job);
+        if (sources) jobs << ',' << sources->at(job.id - 1) + 1 << ',' << job.vetoes;
         jobs << '\n';
     }
     std::sort(latencies.begin(), latencies.end());
@@ -604,7 +617,9 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 }
 } // namespace
 
-void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant) {
+void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
+               const fs::path& photo_dir) {
+    const bool photos = variant == Benchmark::photos;
     const bool research = variant != Benchmark::original;
     const bool ready = variant == Benchmark::ready;
     const bool compare = variant == Benchmark::comparison || ready;
@@ -621,22 +636,31 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
     }
     if (fs::exists(output)) throw std::runtime_error("Choose a new benchmark output directory");
 
-    // A distinct seed keeps calibration and benchmark inputs separate.
-    cv::RNG pixels(701);
     std::vector<cv::Mat> images;
-    for (int i = 0; i < 6; ++i) {
-        for (auto size : {cv::Size(321, 239), cv::Size(1280, 720),
-                          cv::Size(1920, 1080), cv::Size(3840, 2160)}) {
-            images.emplace_back(size, CV_8UC3);
-            pixels.fill(images.back(), cv::RNG::UNIFORM, 0, 256);
+    if (photos) {
+        for (int i = 1; i <= 24; ++i) {
+            const auto name = std::to_string(100 + i).substr(1) + ".png";
+            auto image = cv::imread((photo_dir / name).string(), cv::IMREAD_COLOR);
+            if (image.empty()) throw std::runtime_error("Cannot read benchmark image " + name);
+            images.push_back(std::move(image));
         }
+    } else {
+        cv::RNG pixels(701);
+        for (int i = 0; i < 6; ++i) {
+            for (auto size : {cv::Size(321, 239), cv::Size(1280, 720),
+                              cv::Size(1920, 1080), cv::Size(3840, 2160)}) {
+                images.emplace_back(size, CV_8UC3);
+                pixels.fill(images.back(), cv::RNG::UNIFORM, 0, 256);
+            }
+        }
+        std::shuffle(images.begin(), images.end(), std::mt19937(701));
     }
-    std::shuffle(images.begin(), images.end(), std::mt19937(701));
     std::ostringstream jobs, runs;
     jobs << std::setprecision(12)
          << "operation,workload,mode,repeat,id,width,height,cpu_wait_ms,gpu_wait_ms,"
             "cpu_estimate_ms,gpu_estimate_ms,backend,reason,queue_ms,service_ms,latency_ms";
     if (research) prediction_header(jobs);
+    if (photos) jobs << ",photo_id,vetoes";
     jobs << '\n';
     runs << std::setprecision(12)
          << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second\n";
@@ -650,12 +674,13 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             std::vector<std::string> policies{"auto", "total-error", "wait-only", "work-only", "adaptive"};
             if (compare) policies = {"auto", "adaptive", "total-error", "split", "balanced"};
             if (ready) policies = {"auto", "adaptive", "total-error", "balanced", "ready"};
-            const int trials = compare ? 10 : 5;
+            if (photos) policies = {"auto", "adaptive", "ready", "guarded"};
+            const int trials = photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < 10; ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                std::shuffle(order.begin(), order.end(), std::mt19937((ready ? 12000 : compare ? 11000 : 1000) + trial));
+                std::shuffle(order.begin(), order.end(), std::mt19937((photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
                 std::vector<cv::Mat> inputs, expected;
                 for (size_t i : order) {
                     inputs.push_back(images[i]);
@@ -663,10 +688,10 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
                 }
                 for (const auto& policy : policies)
                     time_workload(inputs, expected, profiles.at(operation), operation, policy,
-                                  max_in_flight, trial, jobs, runs, true);
+                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr);
                 std::rotate(policies.begin(), policies.begin() + 1, policies.end());
             }
-            std::cout << "Verified " << operation << " across five scheduling policies\n";
+            std::cout << "Verified " << operation << " across " << policies.size() << " scheduling policies\n";
             continue;
         }
         for (size_t window : {size_t{1}, max_in_flight}) {

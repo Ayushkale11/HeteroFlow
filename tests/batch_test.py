@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as directory:
     anchors = root / "anchors.csv"
     anchors.write_text(header + cpu + gpu + "medium,1920,1080,blur,cpu,10,36,,,\n"
                        + "medium,1920,1080,blur,gpu,10,8,1,6,1\n")
-    for mode in ("auto", "split", "balanced", "ready"):
+    for mode in ("auto", "split", "balanced", "ready", "guarded"):
         dest = root / ("hd-" + mode)
         subprocess.run([program, "--batch", hd, dest, "blur", mode, anchors],
                        env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)

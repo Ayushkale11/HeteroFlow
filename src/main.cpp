@@ -67,6 +67,12 @@ int main(int argc, char* argv[]) {
     const std::string backend = argc >= 5 ? argv[4] : "1";
     try {
         const std::string command = argc > 1 ? argv[1] : "";
+        if (command == "--benchmark-photos") {
+            if (argc != 5)
+                throw std::runtime_error("Usage: heteroflow --benchmark-photos <calibration.csv> <input-dir> <new-dir>");
+            benchmark(argv[2], argv[4], Benchmark::photos, argv[3]);
+            return 0;
+        }
         if (command == "--benchmark" || command == "--benchmark-adaptive" ||
             command == "--benchmark-compare" || command == "--benchmark-ready") {
             if (argc != 4) {
@@ -82,7 +88,7 @@ int main(int argc, char* argv[]) {
         if (argc >= 2 && std::string(argv[1]) == "--batch") {
             if (argc != 6 && argc != 7) {
                 throw std::runtime_error("Usage: heteroflow --batch <input-dir> <output-dir> "
-                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready [calibration.csv]");
+                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded [calibration.csv]");
             }
             return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
         }
@@ -105,7 +111,7 @@ int main(int argc, char* argv[]) {
                          "       heteroflow <input-image> <output.png> blur gpu-shared\n"
                          "       heteroflow --calibrate [output.csv]\n"
                          "       heteroflow --benchmark|--benchmark-adaptive|--benchmark-compare|--benchmark-ready <calibration.csv> <new-dir>\n"
-                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready [calibration.csv]\n";
+                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded [calibration.csv]\n";
             return 1;
         }
         const auto filter = parse_operation(operation);

@@ -9,6 +9,10 @@ static void check(bool value) {
 }
 
 int main() {
+    check(keep_on_gpu(3840*2160, 13, 8));
+    check(!keep_on_gpu(3840*2160, 13, 15));
+    check(!keep_on_gpu(1920*1080, 13, 8));
+    check(keep_on_gpu(3840*2160, 10, 10.5));
     check(state(false, 0) == 0 && state(true, 0) == 1);
     check(state(false, 1) == 2 && state(true, 2) == 2 && state(true, 3) == 3);
     check(resolution(1280 * 720) != resolution(1920 * 1080));

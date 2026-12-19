@@ -69,6 +69,7 @@ def replay(completions):
                 if (job["mode"], kind) not in {("adaptive", "wait"), ("adaptive", "work"),
                                               ("balanced", "wait"), ("balanced", "work"),
                                               ("ready", "wait"), ("ready", "work"),
+                                              ("guarded", "wait"), ("guarded", "work"),
                                               ("wait-only", "wait"), ("work-only", "work"),
                                               ("total-error", "total")}:
                     continue
@@ -90,9 +91,10 @@ def replay(completions):
 
 
 def group(row, device, kind):
-    # Each of the four pilot resolutions occupies a different model bucket.
+    # Match C++ pixel-count groups, including portrait images.
     queue = row[device + "_state"]
-    size = row["width"]
+    pixels = int(row["width"]) * int(row["height"])
+    size = sum(pixels > bound for bound in (640*480, 1280*720, 1920*1080))
     return {"wait": queue, "work": size, "total": (queue, size)}[kind]
 
 

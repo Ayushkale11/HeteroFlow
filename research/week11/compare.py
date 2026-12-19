@@ -14,7 +14,7 @@ from check import read, replay, verify
 def validate(job):
     mode = job["mode"]
     assert None not in job and None not in job.values()
-    if mode in ("balanced", "ready"):
+    if mode in ("balanced", "ready", "guarded"):
         for d in ("cpu", "gpu"):
             base = float(job[d + "_estimate_ms"])
             wait, work = [float(job[d + "_" + k + "_margin_ms"]) for k in ("wait", "work")]

@@ -11,7 +11,7 @@ namespace uncertainty {
 enum class Policy { none, balanced, separate, wait, work, total };
 
 inline Policy policy(const std::string& mode) {
-    if (mode == "balanced" || mode == "ready") return Policy::balanced;
+    if (mode == "balanced" || mode == "ready" || mode == "guarded") return Policy::balanced;
     if (mode == "adaptive") return Policy::separate;
     if (mode == "wait-only") return Policy::wait;
     if (mode == "work-only") return Policy::work;
@@ -23,6 +23,12 @@ inline size_t resolution(size_t pixels) {
     if (pixels <= 640 * 480) return 0;
     if (pixels <= 1280 * 720) return 1;
     return pixels <= 1920 * 1080 ? 2 : 3;
+}
+
+// Only veto an attempted transfer of a large queued image from GPU to CPU.
+// Keep a 5% margin against noise in the remaining-time estimate.
+inline bool keep_on_gpu(size_t pixels, double cpu_ms, double gpu_finish_ms) {
+    return resolution(pixels) == 3 && cpu_ms * 1.05 >= gpu_finish_ms;
 }
 
 inline size_t state(bool active, size_t pending) {
