@@ -11,7 +11,7 @@ namespace uncertainty {
 enum class Policy { none, balanced, separate, wait, work, total };
 
 inline Policy policy(const std::string& mode) {
-    if (mode == "balanced" || mode == "ready" || mode == "guarded") return Policy::balanced;
+    if (mode == "balanced" || mode == "ready" || mode == "guarded" || mode == "dynamic") return Policy::balanced;
     if (mode == "adaptive") return Policy::separate;
     if (mode == "wait-only") return Policy::wait;
     if (mode == "work-only") return Policy::work;
@@ -29,6 +29,12 @@ inline size_t resolution(size_t pixels) {
 // Keep a 5% margin against noise in the remaining-time estimate.
 inline bool keep_on_gpu(size_t pixels, double cpu_ms, double gpu_finish_ms) {
     return resolution(pixels) == 3 && cpu_ms * 1.05 >= gpu_finish_ms;
+}
+
+// Compare work behind the candidate, in units of one service on each device.
+// The candidate and work ahead are already included in the finish forecast.
+inline double transfer_factor(double cpu_backlog, double gpu_backlog) {
+    return std::clamp(1.05 + 0.15 * (cpu_backlog - gpu_backlog), 0.65, 1.35);
 }
 
 inline size_t state(bool active, size_t pending) {

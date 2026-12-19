@@ -9,6 +9,10 @@ static void check(bool value) {
 }
 
 int main() {
+    check(transfer_factor(0, 0) == 1.05);
+    check(transfer_factor(0, 5) == 0.65);
+    check(transfer_factor(5, 0) == 1.35);
+    check(transfer_factor(1, 2) < 1.05 && transfer_factor(2, 1) > 1.05);
     check(keep_on_gpu(3840*2160, 13, 8));
     check(!keep_on_gpu(3840*2160, 13, 15));
     check(!keep_on_gpu(1920*1080, 13, 8));

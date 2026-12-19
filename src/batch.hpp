@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <string>
 
-enum class Benchmark { original, adaptive, comparison, ready, photos };
+enum class Benchmark { original, adaptive, comparison, ready, photos, congestion };
 void benchmark(const std::filesystem::path& profile, const std::filesystem::path& output, Benchmark variant = Benchmark::original,
                const std::filesystem::path& inputs = {});
 

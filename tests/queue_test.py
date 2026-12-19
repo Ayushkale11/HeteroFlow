@@ -29,7 +29,7 @@ def exercise(root, scenario):
     assert float(rows[1]["gpu_wait_ms"]) > 0
     assert float(rows[2]["gpu_estimate_ms"]) > float(rows[2]["cpu_estimate_ms"])
     assert rows[2]["reason"] == "cpu_sooner" or (
-        sys.argv[2:] in (["balanced"], ["ready"], ["guarded"]) and rows[2]["reason"] == "moved_to_gpu")
+        sys.argv[2:] in (["balanced"], ["ready"], ["guarded"], ["dynamic"]) and rows[2]["reason"] == "moved_to_gpu")
     if sys.argv[2:]:
         assert all(None not in row and None not in row.values() for row in rows)
         assert rows[0]["cpu_wait_margin_ms"] == "0"
@@ -44,7 +44,7 @@ def exercise(root, scenario):
                 cpu, gpu = float(row["cpu_score_ms"]), float(row["gpu_score_ms"])
                 initial = "cpu" if cpu <= 1.05 * gpu else "gpu"
                 if row["reason"].startswith("moved_to_"):
-                    assert sys.argv[2:] in (["balanced"], ["ready"], ["guarded"])
+                    assert sys.argv[2:] in (["balanced"], ["ready"], ["guarded"], ["dynamic"])
                     assert row["backend"] != initial and row["reason"] == "moved_to_" + row["backend"]
                 else:
                     assert row["backend"] == initial

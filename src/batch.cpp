@@ -129,6 +129,8 @@ struct Job {
     bool predicted = false;
     bool moved = false;
     size_t vetoes = 0;
+    size_t checks = 0, relaxed = 0, tightened = 0;
+    double last_factor = 0;
     size_t bypasses = 0;
     bool gpu = false;
     Measurement result;
@@ -221,11 +223,30 @@ class Scheduler {
             if (oldest->bypasses >= 2) break;
         }
         if (!chosen) return;
-        if (mode == "guarded" && !on_gpu && chosen == &remote) {
+        if ((mode == "guarded" || mode == "dynamic") && !on_gpu && chosen == &remote) {
             auto& candidate = remote[index];
             double finish = std::max(0.0, Milliseconds(gpu.expected_finish - Clock::now()).count());
             for (size_t k = 0; k <= index; ++k) finish += profile.at(remote[k].group).gpu;
-            if (uncertainty::keep_on_gpu(candidate.input.total(), profile.at(candidate.group).cpu, finish)) {
+            const auto& cost = profile.at(candidate.group);
+            const bool fixed = uncertainty::keep_on_gpu(candidate.input.total(), cost.cpu, finish);
+            bool keep = fixed;
+            if (uncertainty::resolution(candidate.input.total()) == 3) {
+                ++candidate.checks;
+                candidate.last_factor = 1.05;
+                if (mode == "dynamic") {
+                    double behind = 0, local_work = 0;
+                    for (size_t k = index + 1; k < remote.size(); ++k)
+                        behind += profile.at(remote[k].group).gpu;
+                    for (const auto& queued : local)
+                        local_work += profile.at(queued.group).cpu;
+                    candidate.last_factor = uncertainty::transfer_factor(
+                        local_work / cost.cpu, behind / cost.gpu);
+                    keep = cost.cpu * candidate.last_factor >= finish;
+                    if (fixed && !keep) ++candidate.relaxed;
+                    if (!fixed && keep) ++candidate.tightened;
+                }
+            }
+            if (keep) {
                 ++candidate.vetoes;
                 // Leave it on the GPU. Process our front job or wait for new work.
                 return;
@@ -299,7 +320,7 @@ class Scheduler {
                     service = service > 0 ? 0.8 * service + 0.2 * sample : sample;
                 }
                 if (job.id && policy == uncertainty::Policy::balanced && gpu_available) {
-                    if (mode == "ready" || mode == "guarded") pick_ready(on_gpu);
+                    if (mode == "ready" || mode == "guarded" || mode == "dynamic") pick_ready(on_gpu);
                     else rebalance(on_gpu);
                 }
                 completed.push_back(std::move(job));
@@ -558,7 +579,7 @@ namespace {
 void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& references,
                    const Profile& profile, const std::string& operation, const std::string& mode,
                    size_t window, int repeat, std::ostream& jobs, std::ostream& runs, bool research,
-                   const std::vector<size_t>* sources = nullptr) {
+                   const std::vector<size_t>* sources = nullptr, bool congestion = false) {
     Scheduler scheduler(profile, parse_operation(operation), mode, measure);
     scheduler.start();
     const auto largest = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) {
@@ -606,6 +627,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
              << job.queue_ms << ',' << job.result.total_ms << ',' << job.latency;
         if (research) prediction_fields(jobs, job);
         if (sources) jobs << ',' << sources->at(job.id - 1) + 1 << ',' << job.vetoes;
+        if (congestion) jobs << ',' << job.checks << ',' << job.relaxed << ',' << job.tightened
+                             << ',' << job.last_factor;
         jobs << '\n';
     }
     std::sort(latencies.begin(), latencies.end());
@@ -619,7 +642,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
                const fs::path& photo_dir) {
-    const bool photos = variant == Benchmark::photos;
+    const bool congestion = variant == Benchmark::congestion;
+    const bool photos = variant == Benchmark::photos || congestion;
     const bool research = variant != Benchmark::original;
     const bool ready = variant == Benchmark::ready;
     const bool compare = variant == Benchmark::comparison || ready;
@@ -661,6 +685,7 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             "cpu_estimate_ms,gpu_estimate_ms,backend,reason,queue_ms,service_ms,latency_ms";
     if (research) prediction_header(jobs);
     if (photos) jobs << ",photo_id,vetoes";
+    if (congestion) jobs << ",transfer_checks,relaxed,tightened,last_factor";
     jobs << '\n';
     runs << std::setprecision(12)
          << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second\n";
@@ -675,12 +700,13 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (compare) policies = {"auto", "adaptive", "total-error", "split", "balanced"};
             if (ready) policies = {"auto", "adaptive", "total-error", "balanced", "ready"};
             if (photos) policies = {"auto", "adaptive", "ready", "guarded"};
+            if (congestion) policies = {"auto", "ready", "guarded", "dynamic"};
             const int trials = photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
-                for (int copy = 0; copy < 10; ++copy)
+                for (int copy = 0; copy < (congestion ? 4 : 10); ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                std::shuffle(order.begin(), order.end(), std::mt19937((photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
+                std::shuffle(order.begin(), order.end(), std::mt19937((congestion ? 14000 : photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
                 std::vector<cv::Mat> inputs, expected;
                 for (size_t i : order) {
                     inputs.push_back(images[i]);
@@ -688,7 +714,7 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
                 }
                 for (const auto& policy : policies)
                     time_workload(inputs, expected, profiles.at(operation), operation, policy,
-                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr);
+                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr, congestion);
                 std::rotate(policies.begin(), policies.begin() + 1, policies.end());
             }
             std::cout << "Verified " << operation << " across " << policies.size() << " scheduling policies\n";

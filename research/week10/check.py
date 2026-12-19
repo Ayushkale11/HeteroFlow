@@ -70,6 +70,7 @@ def replay(completions):
                                               ("balanced", "wait"), ("balanced", "work"),
                                               ("ready", "wait"), ("ready", "work"),
                                               ("guarded", "wait"), ("guarded", "work"),
+                                              ("dynamic", "wait"), ("dynamic", "work"),
                                               ("wait-only", "wait"), ("work-only", "work"),
                                               ("total-error", "total")}:
                     continue
