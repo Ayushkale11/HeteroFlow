@@ -40,7 +40,7 @@ def exercise(root, scenario):
         assert float(rows[2]["gpu_estimate_ms"]) > float(rows[2]["cpu_estimate_ms"])
         assert rows[2]["reason"] == "cpu_sooner" or (
             sys.argv[2:] in (["balanced"], ["ready"], ["guarded"], ["dynamic"], ["pixel-dynamic"]) and rows[2]["reason"] == "moved_to_gpu")
-    if sys.argv[2:] and not pressure:
+    if sys.argv[2:] and not pressure and sys.argv[2:] != ["operation"]:
         assert all(None not in row and None not in row.values() for row in rows)
         assert rows[0]["cpu_wait_margin_ms"] == "0"
         assert rows[0]["gpu_work_margin_ms"] == "0"

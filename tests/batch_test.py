@@ -83,7 +83,7 @@ with tempfile.TemporaryDirectory() as directory:
     anchors = root / "anchors.csv"
     anchors.write_text(header + cpu + gpu + "medium,1920,1080,blur,cpu,10,36,,,\n"
                        + "medium,1920,1080,blur,gpu,10,8,1,6,1\n")
-    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic", "pixel", "pixel-dynamic", "pressure", "pixel-pressure"):
+    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic", "pixel", "pixel-dynamic", "pressure", "pixel-pressure", "operation"):
         dest = root / ("hd-" + mode)
         subprocess.run([program, "--batch", hd, dest, "blur", mode, anchors],
                        env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
@@ -100,6 +100,22 @@ with tempfile.TemporaryDirectory() as directory:
                    env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
     with (dest / "decisions.csv").open() as log:
         assert float(next(csv.DictReader(log))["cpu_estimate_ms"]) == 32
+
+    # Exercise the operation-specific forecast selection without a GPU.
+    custom = anchors.read_text()
+    for op, expected in (("grayscale", 40), ("sobel", 32)):
+        anchors.write_text(custom.replace("blur", op))
+        dest = root / ("operation-" + op)
+        subprocess.run([program, "--batch", hd, dest, op, "operation", anchors],
+                       env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
+        with (dest / "decisions.csv").open() as log:
+            row = next(csv.DictReader(log))
+        assert float(row["cpu_estimate_ms"]) == expected
+        assert row["backend"] == "cpu" and row["reason"] == "gpu_unavailable"
+    anchors.write_text(header + gpu)
+    missing = check_batch(source, root / "operation-missing", anchors,
+                          mode="operation")
+    assert all(row["reason"] == "uncalibrated" for row in missing)
 
     # Week 4 profiles have no Sobel data. The scheduler must still produce edges.
     edges = root / "edges"

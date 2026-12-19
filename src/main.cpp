@@ -68,13 +68,15 @@ int main(int argc, char* argv[]) {
     try {
         const std::string command = argc > 1 ? argv[1] : "";
         if (command == "--benchmark-photos" || command == "--benchmark-congestion" ||
-            command == "--benchmark-pixels" || command == "--benchmark-pressure") {
+            command == "--benchmark-pixels" || command == "--benchmark-pressure" ||
+            command == "--benchmark-operation") {
             if (argc != 5)
-                throw std::runtime_error("Usage: heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure <calibration.csv> <input-dir> <new-dir>");
+                throw std::runtime_error("Usage: heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation <calibration.csv> <input-dir> <new-dir>");
             auto variant = Benchmark::photos;
             if (command == "--benchmark-congestion") variant = Benchmark::congestion;
             if (command == "--benchmark-pixels") variant = Benchmark::pixels;
             if (command == "--benchmark-pressure") variant = Benchmark::pressure;
+            if (command == "--benchmark-operation") variant = Benchmark::operation;
             benchmark(argv[2], argv[4], variant, argv[3]);
             return 0;
         }
@@ -93,7 +95,7 @@ int main(int argc, char* argv[]) {
         if (argc >= 2 && std::string(argv[1]) == "--batch") {
             if (argc != 6 && argc != 7) {
                 throw std::runtime_error("Usage: heteroflow --batch <input-dir> <output-dir> "
-                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded|dynamic|pixel|pixel-dynamic|pressure|pixel-pressure [calibration.csv]");
+                                         "grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded|dynamic|pixel|pixel-dynamic|pressure|pixel-pressure|operation [calibration.csv]");
             }
             return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
         }
@@ -116,8 +118,8 @@ int main(int argc, char* argv[]) {
                          "       heteroflow <input-image> <output.png> blur gpu-shared\n"
                          "       heteroflow --calibrate [output.csv]\n"
                          "       heteroflow --benchmark|--benchmark-adaptive|--benchmark-compare|--benchmark-ready <calibration.csv> <new-dir>\n"
-                         "       heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure <calibration.csv> <input-dir> <new-dir>\n"
-                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded|dynamic|pixel|pixel-dynamic|pressure|pixel-pressure [calibration.csv]\n";
+                         "       heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation <calibration.csv> <input-dir> <new-dir>\n"
+                         "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded|dynamic|pixel|pixel-dynamic|pressure|pixel-pressure|operation [calibration.csv]\n";
             return 1;
         }
         const auto filter = parse_operation(operation);

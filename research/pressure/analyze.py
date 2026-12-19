@@ -48,6 +48,21 @@ def verify_pressure(job):
     assert job["backend"] == ("gpu" if reason == "gpu_sooner" else "cpu")
 
 
+def summarize(jobs, runs, op, mode, trials):
+    samples = []
+    overrides = 0
+    for trial in range(1, trials + 1):
+        key = (op, trial, mode)
+        batch, run = jobs[key], runs[key]
+        overrides += sum(j["reason"] in ("gpu_pressure", "gray_pressure", "sobel_gpu_margin") for j in batch)
+        waits = [float(j["queue_ms"]) for j in batch]
+        device = [p95([float(j["queue_ms"]) for j in batch if j["backend"] == d])
+                  for d in ("gpu", "cpu")]
+        samples.append((*device, p95(waits), mean(waits),
+                        float(run["p95_ms"]), float(run["images_per_second"])))
+    return list(zip(*samples)), overrides
+
+
 def check(folder):
     jobs, runs = audit(folder, aliases, policies, check_route)
     anchors = {(r["operation"], r["backend"], r["group"]):
@@ -65,18 +80,7 @@ def check(folder):
     for op in ("blur", "grayscale", "sobel"):
         results = {}
         for mode in policies:
-            samples = []
-            overrides = 0
-            for trial in range(1, 9):
-                key = (op, trial, mode)
-                batch, run = jobs[key], runs[key]
-                overrides += sum(j["reason"] == "gpu_pressure" for j in batch)
-                waits = [float(j["queue_ms"]) for j in batch]
-                device = [p95([float(j["queue_ms"]) for j in batch if j["backend"] == d])
-                          for d in ("gpu", "cpu")]
-                samples.append((*device, p95(waits), mean(waits),
-                                float(run["p95_ms"]), float(run["images_per_second"])))
-            results[mode] = list(zip(*samples))
+            results[mode], overrides = summarize(jobs, runs, op, mode, 8)
             print(op, mode, *(round(median(v), 3) for v in results[mode]), overrides)
         for mode, base in pairs.items():
             print(op, mode, "vs", base)
