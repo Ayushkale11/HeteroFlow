@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <condition_variable>
@@ -28,7 +29,10 @@ struct Costs {
     double cpu = 0;
     double gpu = 0;
 };
-using Profile = std::map<std::string, Costs>;
+struct Calibration : Costs {
+    bool paired = false;
+};
+using Profile = std::map<std::string, Calibration>;
 
 std::string group_for(size_t pixels) {
     if (pixels <= 640 * 480) {
@@ -38,46 +42,78 @@ std::string group_for(size_t pixels) {
 }
 
 Profile load_profile(const fs::path& path, const std::string& operation) {
-    Profile profile;
     if (path.empty()) {
-        return profile;
+        return {};
     }
     std::ifstream file(path);
     std::string line;
-    if (!std::getline(file, line) ||
-        line.find("group,width,height,operation,backend,trials,median_total_ms,") != 0) {
+    auto read_line = [&]() {
+        if (!std::getline(file, line)) return false;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return true;
+    };
+    if (!read_line() ||
+        line != "group,width,height,operation,backend,trials,median_total_ms,"
+                "median_upload_ms,median_kernels_ms,median_download_ms") {
         throw std::runtime_error("Cannot read Week 4 calibration header");
     }
-    while (std::getline(file, line)) {
+    auto positive = [](const std::string& field) {
+        int value = 0;
+        const auto end = field.data() + field.size();
+        const auto parsed = std::from_chars(field.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value <= 0)
+            throw std::runtime_error("Invalid calibration dimension or trial count");
+        return value;
+    };
+    auto timing = [](const std::string& field) {
+        double value = 0;
+        const auto end = field.data() + field.size();
+        const auto parsed = std::from_chars(field.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(value) ||
+            value < 0 || value > 86400000)
+            throw std::runtime_error("Invalid calibration timing");
+        return value;
+    };
+    std::map<std::string, Profile> profiles;
+    while (read_line()) {
+        // Keep the final empty download field in CPU rows.
+        if (std::count(line.begin(), line.end(), ',') != 9)
+            throw std::runtime_error("Expected ten calibration fields");
+        line += ',';
         std::istringstream row(line);
-        std::string fields[7];
+        std::string fields[10];
         for (auto& field : fields) {
             if (!std::getline(row, field, ',')) {
                 throw std::runtime_error("Incomplete calibration row");
             }
         }
-        if (fields[3] != operation) {
-            continue;
-        }
+        parse_operation(fields[3]);
         const auto& group = fields[0];
         const auto& backend = fields[4];
-        size_t consumed = 0;
-        const double ms = std::stod(fields[6], &consumed);
-        if (consumed != fields[6].size() || !std::isfinite(ms) || ms <= 0 || ms > 86400000 ||
-            (group != "small" && group != "medium" && group != "large") ||
+        const double ms = timing(fields[6]);
+        positive(fields[5]);
+        if (ms == 0 || group != group_for(size_t(positive(fields[1])) * positive(fields[2])) ||
             (backend != "gpu" && backend != "cpu")) {
             throw std::runtime_error("Invalid calibration row");
         }
-        auto& cost = backend == "gpu" ? profile[group].gpu : profile[group].cpu;
+        for (int i = 7; i < 10; ++i) {
+            if (backend == "gpu") timing(fields[i]);
+            else if (!fields[i].empty()) throw std::runtime_error("Unexpected CPU stage timing");
+        }
+        auto& costs = profiles[fields[3]][group];
+        auto& cost = backend == "gpu" ? costs.gpu : costs.cpu;
         if (cost != 0) {
             throw std::runtime_error("Duplicate calibration row");
         }
         cost = ms;
+        // Learning a CPU time during this batch cannot complete a partial profile.
+        costs.paired = costs.cpu > 0 && costs.gpu > 0;
     }
     if (file.bad()) {
         throw std::runtime_error("Failed to read calibration data");
     }
-    return profile;
+    if (profiles.empty()) throw std::runtime_error("Empty calibration data");
+    return profiles[operation];
 }
 
 struct Job {
@@ -249,15 +285,13 @@ public:
 
         if (mode == "cpu") {
             job.reason = "forced_cpu";
-        } else if ((mode == "auto" || ignore_wait) && !cost.gpu) {
+        } else if ((mode == "auto" || ignore_wait) && !cost.paired) {
             job.reason = "uncalibrated";
         } else if (!gpu_available) {
             job.reason = "gpu_unavailable";
         } else if (mode == "gpu") {
             job.gpu = true;
             job.reason = "forced_gpu";
-        } else if (!cost.cpu) {
-            job.reason = "uncalibrated";
         } else if (job.estimate.cpu <= job.estimate.gpu) {
             job.reason = "cpu_sooner";
         } else if (job.estimate.cpu <= job.estimate.gpu * 1.05) {

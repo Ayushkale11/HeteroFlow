@@ -1,0 +1,4 @@
+id,input,width,height,operation,cpu_wait_ms,gpu_wait_ms,cpu_estimate_ms,gpu_estimate_ms,backend,reason,service_ms,latency_ms,output
+1,"crop.png",320,240,sobel,0,0,0.078648,0.138952,cpu,cpu_sooner,0.784705,0.962865,1.png
+2,"frame.png",1920,1080,sobel,0,0,2.18391,1.36343,gpu,gpu_sooner,3.27493,3.46858,2.png
+3,"large.png",3840,2160,sobel,0,0,12.642,5.00122,gpu,gpu_sooner,13.0594,13.1576,3.png

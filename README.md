@@ -1,10 +1,12 @@
 # HeteroFlow
 
+[Watch the 87-second demo](demo/HeteroFlow.mp4) · [Run it locally](demo/README.md) · [View benchmark results](benchmarks/week7/comparison.png)
+
 HeteroFlow is a C++17 image processing project built around one question. **For the next image in a batch, which processor can return the finished pixels sooner?**
 
 A traffic camera might produce a small license plate crop and a full 4K frame at the same time. The CPU can start on the crop immediately. The GPU can process thousands of pixels in parallel, but the frame has to travel there and back. If several frames are already waiting, even a large image might finish sooner on the CPU.
 
-I’m building HeteroFlow to make that choice for each image using measured processing times and the work already queued on each device.
+HeteroFlow makes that choice for each image using measured processing times and the work already queued on each device.
 
 **Project status.** Grayscale, Gaussian blur and Sobel edge detection run on [the CPU](src/cpu.cpp) or [an NVIDIA GPU](src/kernels.cu). [Batch mode](#process-a-folder) uses the calibrated processing times and current queues to pick a device per image. [Compare scheduling policies](#compare-scheduling-policies) on mixed image sizes. [Run the current build](#try-it-on-ubuntu).
 
@@ -53,7 +55,7 @@ Here’s an example using **illustrative numbers**. The same 4K frame changes de
 
 **Learning from completed jobs.** Update the successful device’s estimate with 80% of the old value and 20% of the latest processing time. An 8 ms estimate followed by a 10 ms sample becomes 8.4 ms. Queue wait stays out of that sample because the scheduler already counts it separately.
 
-**Close calls.** The initial policy favors the CPU when estimates are within 5%, leaving the GPU free for other work. The CPU also handles uncalibrated groups and runs where CUDA is unavailable. The benchmark will test whether that 5% margin helps.
+**Close calls.** The scheduler favors the CPU when estimates are within 5%, leaving the GPU free for other work. The CPU also handles uncalibrated groups and runs where CUDA is unavailable. Both adaptive policies use the same 5% margin, so the benchmark isolates the effect of including queue waits.
 
 ## Image operations
 
@@ -201,7 +203,9 @@ After calibration, run the [scheduler](src/batch.cpp) on a folder of PNG or JPEG
 
 Choose `grayscale`, `blur` or `sobel` for the batch. Replace `auto` with `cpu` or `gpu` to force a path, or `service` to compare processing costs while ignoring both queue waits. Automatic mode uses the CPU when the optional profile is missing, a group lacks calibration, or CUDA is unavailable. Forced GPU mode requires a working device at startup.
 
-The reader sorts filenames and assigns numeric IDs. Up to eight decoded jobs can be in flight. Each successful input produces an ID-named PNG. In `decisions.csv`, match the input filename to the output ID and compare the two predicted finish times. Each prediction includes its queue wait. Blank predictions indicate missing timing information or an unavailable processor. Service time measures processing alone, while latency starts at enqueue and ends when the result reaches CPU memory.
+If you supply a profile, use the ten-column CSV from `--calibrate`. Malformed rows stop the batch before it creates the output directory. Automatic routing needs both CPU and GPU measurements for the same operation and size group. A missing pair keeps that group on the CPU for the entire batch.
+
+The reader sorts filenames and assigns numeric IDs. Up to eight decoded jobs can be in flight. Each successful input produces an ID-named PNG. In `decisions.csv`, match the input filename to the output ID and compare the two predicted finish times. In `auto`, each prediction includes its queue wait. Blank predictions indicate missing timing information or an unavailable processor. Service time measures processing alone, while latency starts at enqueue and ends when the result reaches CPU memory.
 
 The initial size groups use pixel count. Small images have up to 640 × 480 pixels, medium images have up to 1920 × 1080, and larger images use the 4K calibration. Timing updates apply within a batch. Rerun calibration to refresh the starting values for future batches.
 

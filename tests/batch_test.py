@@ -43,8 +43,17 @@ with tempfile.TemporaryDirectory() as directory:
     profile = root / "calibration.csv"
     header = ("group,width,height,operation,backend,trials,median_total_ms,"
               "median_upload_ms,median_kernels_ms,median_download_ms\n")
-    profile.write_text(header + "small,320,240,blur,cpu,10,10,,,\n"
-                       + "small,320,240,blur,gpu,10,1,0.3,0.4,0.3\n")
+    cpu = "small,320,240,blur,cpu,10,10,,,\n"
+    gpu = "small,320,240,blur,gpu,10,1,0.3,0.4,0.3\n"
+    for data in ("", cpu + cpu, cpu.rstrip(",\n"), cpu + gpu.replace("0.3", "nan"),
+                 cpu.replace("320", "3840"), cpu.replace(",10,10", ",0,10"), gpu + ","):
+        profile.write_text(header + data)
+        invalid = root / "invalid"
+        failed = subprocess.run([program, "--batch", source, invalid, "blur", "auto", profile],
+                                capture_output=True, text=True)
+        assert failed.returncode == 1 and "calibration" in failed.stderr, failed.stderr
+        assert not invalid.exists()
+    profile.write_bytes((header + cpu + gpu).replace("\n", "\r\n").encode())
     rows = check_batch(source, root / "disabled", profile, dict(os.environ, CUDA_VISIBLE_DEVICES="-1"))
     assert all(row["backend"] == "cpu" and row["reason"] == "gpu_unavailable" for row in rows)
     assert all(not row["gpu_estimate_ms"] for row in rows)
@@ -60,6 +69,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert row["operation"] == "sobel" and row["reason"] == "uncalibrated"
         subprocess.run([compare, reference, edges / row["output"]], check=True)
     if cuda == "1":
+        # A lone GPU row must not become usable after the first CPU job completes.
+        profile.write_text(header + gpu.replace(",10,1,", ",10,0.000001,"))
+        partial = check_batch(source, root / "partial", profile)
+        assert all(r["backend"] == "cpu" and r["reason"] == "uncalibrated" for r in partial)
+        profile.write_text(header + cpu + gpu)
         shared = root / "shared.png"
         subprocess.run([program, Path(samples) / "colors.png", shared, "blur", "gpu-shared"],
                        check=True)
