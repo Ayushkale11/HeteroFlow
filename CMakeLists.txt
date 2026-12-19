@@ -68,6 +68,11 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" dynamic)
         add_test(NAME pixel_queue_recovery COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" pixel-dynamic)
+        foreach(mode pressure pixel-pressure)
+            add_test(NAME ${mode}_queue_recovery COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/queue_test.py" "$<TARGET_FILE:queue_test>" ${mode})
+            set_tests_properties(${mode}_queue_recovery PROPERTIES TIMEOUT 60)
+        endforeach()
         set_tests_properties(busy_queue_recovery adaptive_queue_recovery balanced_queue_recovery
             ready_queue_recovery guarded_queue_recovery dynamic_queue_recovery pixel_queue_recovery PROPERTIES TIMEOUT 60)
 

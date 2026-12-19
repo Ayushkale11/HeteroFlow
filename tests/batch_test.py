@@ -83,13 +83,13 @@ with tempfile.TemporaryDirectory() as directory:
     anchors = root / "anchors.csv"
     anchors.write_text(header + cpu + gpu + "medium,1920,1080,blur,cpu,10,36,,,\n"
                        + "medium,1920,1080,blur,gpu,10,8,1,6,1\n")
-    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic", "pixel", "pixel-dynamic"):
+    for mode in ("auto", "split", "balanced", "ready", "guarded", "dynamic", "pixel", "pixel-dynamic", "pressure", "pixel-pressure"):
         dest = root / ("hd-" + mode)
         subprocess.run([program, "--batch", hd, dest, "blur", mode, anchors],
                        env=dict(os.environ, CUDA_VISIBLE_DEVICES="-1"), check=True)
         with (dest / "decisions.csv").open() as log:
             row = next(csv.DictReader(log))
-        assert float(row["cpu_estimate_ms"]) == (36 if mode == "auto" else 21)
+        assert float(row["cpu_estimate_ms"]) == (36 if mode in ("auto", "pressure") else 21)
         assert row["backend"] == "cpu"
     # The profile dimensions are user supplied. At 720p the interpolation
     # fraction is 11/15 between 320x240 and 1280x960, giving 32 ms.

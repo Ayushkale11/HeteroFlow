@@ -12,14 +12,14 @@ from congestion.analyze import audit, p95, paired, read
 pairs = {"pixel": "auto", "pixel-dynamic": "dynamic"}
 
 
-def forecast_error(batch, anchors):
+def forecast_error(batch, anchors, pixel_modes=pairs):
     # All native photos are in the large group. Rebuild the model in completion
     # order, advancing only to the tick visible when each job was submitted.
     op, mode = batch[0]["operation"], batch[0]["mode"]
     current = {d: anchors[op, d, "large"][1] for d in ("cpu", "gpu")}
 
     def scale(job, device):
-        if mode not in pairs:
+        if mode not in pixel_modes:
             return 1
         area = int(job["width"]) * int(job["height"])
         x, y = anchors[op, device, "medium"]
@@ -48,7 +48,7 @@ def forecast_error(batch, anchors):
 
 
 def check(folder):
-    jobs, runs = audit(folder, pairs)
+    jobs, runs = audit(folder, pairs, (*pairs, *pairs.values()))
     anchors = {(r["operation"], r["backend"], r["group"]):
                (int(r["width"])*int(r["height"]), float(r["median_total_ms"]))
                for r in read(folder, "calibration.csv")}

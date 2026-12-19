@@ -37,6 +37,13 @@ inline double transfer_factor(double cpu_backlog, double gpu_backlog) {
     return std::clamp(1.05 + 0.15 * (cpu_backlog - gpu_backlog), 0.65, 1.35);
 }
 
+// Reserve GPU capacity only when its backlog exceeds 1.5 services.
+ // Never spend more than 0.8 of one GPU service to relieve that queue.
+inline double pressure_ms(double wait, double service) {
+    if (service <= 0) return 0;
+    return std::clamp(0.4 * (wait - 1.5 * service), 0.0, 0.8 * service);
+}
+
 inline size_t state(bool active, size_t pending) {
     if (pending == 0) return active ? 1 : 0;
     return pending <= 2 ? 2 : 3;

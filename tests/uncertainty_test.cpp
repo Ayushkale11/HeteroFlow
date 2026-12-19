@@ -9,6 +9,11 @@ static void check(bool value) {
 }
 
 int main() {
+    check(pressure_ms(0, 10) == 0);
+    check(pressure_ms(15, 10) == 0);
+    check(pressure_ms(25, 10) == 4);
+    check(pressure_ms(100, 10) == 8);
+    check(pressure_ms(10, 0) == 0);
     check(transfer_factor(0, 0) == 1.05);
     check(transfer_factor(0, 5) == 0.65);
     check(transfer_factor(5, 0) == 1.35);

@@ -169,10 +169,14 @@ struct Lane {
     }
 };
 
+bool uses_pressure(const std::string& mode) {
+    return mode == "pressure" || mode == "pixel-pressure";
+}
+
 class Scheduler {
     Profile profile;
     PixelCurve cpu_curve, gpu_curve;
-    const bool pixel_mode, dynamic_mode;
+    const bool pixel_mode, dynamic_mode, pressure_mode;
     const Operation filter;
     const std::string mode;
     const Execute execute;
@@ -353,8 +357,9 @@ class Scheduler {
 
 public:
     Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
-        : profile(std::move(costs)), pixel_mode(requested == "pixel" || requested == "pixel-dynamic"),
+        : profile(std::move(costs)), pixel_mode(requested == "pixel" || requested == "pixel-dynamic" || requested == "pixel-pressure"),
           dynamic_mode(requested == "dynamic" || requested == "pixel-dynamic"),
+          pressure_mode(uses_pressure(requested)),
           filter(operation), mode(requested), execute(run),
           policy(uncertainty::policy(requested)) {
         if (pixel_mode) {
@@ -474,6 +479,9 @@ public:
             job.reason = "cpu_sooner";
         } else if (score.cpu <= score.gpu * 1.05) {
             job.reason = "within_5_percent";
+        } else if (pressure_mode &&
+                   score.cpu <= 1.05 * score.gpu + uncertainty::pressure_ms(job.wait.gpu, cost.gpu)) {
+            job.reason = "gpu_pressure";
         } else {
             job.gpu = true;
             job.reason = "gpu_sooner";
@@ -528,7 +536,7 @@ std::string csv_name(const std::string& name) {
 int run_batch(const fs::path& input, const fs::path& output, const std::string& operation,
               const std::string& mode, const fs::path& profile, Execute execute) {
     const auto filter = parse_operation(operation);
-    const bool research = uncertainty::policy(mode) != uncertainty::Policy::none;
+    const bool research = uses_pressure(mode) || uncertainty::policy(mode) != uncertainty::Policy::none;
     if (!research && mode != "pixel" && mode != "split" && mode != "auto" && mode != "service" && mode != "cpu" && mode != "gpu") {
         throw std::runtime_error("Invalid batch operation or mode");
     }
@@ -674,7 +682,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
                const fs::path& photo_dir) {
-    const bool pixels = variant == Benchmark::pixels;
+    const bool pressure = variant == Benchmark::pressure;
+    const bool pixels = variant == Benchmark::pixels || pressure;
     const bool congestion = variant == Benchmark::congestion || pixels;
     const bool photos = variant == Benchmark::photos || congestion;
     const bool research = variant != Benchmark::original;
@@ -735,12 +744,14 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (photos) policies = {"auto", "adaptive", "ready", "guarded"};
             if (congestion) policies = {"auto", "ready", "guarded", "dynamic"};
             if (pixels) policies = {"auto", "pixel", "dynamic", "pixel-dynamic"};
+            if (pressure) policies = {"auto", "pressure", "pixel", "pixel-pressure",
+                                      "ready", "guarded", "dynamic", "pixel-dynamic"};
             const int trials = photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < (congestion ? 4 : 10); ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                std::shuffle(order.begin(), order.end(), std::mt19937((pixels ? 15000 : congestion ? 14000 : photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
+                std::shuffle(order.begin(), order.end(), std::mt19937((pressure ? 16000 : pixels ? 15000 : congestion ? 14000 : photos ? 13000 : ready ? 12000 : compare ? 11000 : 1000) + trial));
                 std::vector<cv::Mat> inputs, expected;
                 for (size_t i : order) {
                     inputs.push_back(images[i]);

@@ -17,17 +17,19 @@ def p95(values):
     return sorted(values)[math.ceil(.95 * len(values)) - 1]
 
 
-def audit(folder, aliases=None):
+def audit(folder, aliases=None, policies=modes, validate_row=validate):
     aliases = aliases or {}
     photos = {int(p["id"]): p for p in read(here, "inputs.csv") if p["set"] == folder.name}
     assert len(photos) == 24
     jobs = defaultdict(list)
     summaries = read(folder, "runs.csv")
-    assert len(summaries) == 96
+    expected = {(op, rep, mode) for op in ("grayscale", "blur", "sobel")
+                for rep in range(1, 9) for mode in policies}
+    assert len(summaries) == len(expected)
     runs = {(r["operation"],int(r["repeat"]),r["mode"]): r for r in summaries}
     for row in read(folder,"jobs.csv"):
         mode = row["mode"]
-        validate(dict(row, mode=aliases.get(mode, mode)))
+        validate_row(dict(row, mode=aliases.get(mode, mode)))
         p = photos[int(row["photo_id"])]
         assert all(row[k] == p[k] for k in ["width","height"])
         assert int(p["width"]) * int(p["height"]) > 1920 * 1080
@@ -41,7 +43,7 @@ def audit(folder, aliases=None):
             if mode == "guarded":
                 assert float(row["last_factor"]) == 1.05 and a == b == 0
         jobs[row["operation"],int(row["repeat"]),mode].append(row)
-    assert len(jobs) == len(runs) == 96
+    assert set(jobs) == set(runs) == expected
     orders = {}
     for key, batch in jobs.items():
         replay([dict(j, mode=aliases.get(j["mode"], j["mode"])) for j in batch])

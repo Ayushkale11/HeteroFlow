@@ -6,12 +6,15 @@ import tempfile
 
 
 def exercise(root, scenario):
-    # One job prefers GPU, two fit ahead of the CPU estimate, three do not.
+    # At 3.25 services the third job still prefers GPU under auto, but a
+    # backlog of two GPU services should trigger the pressure adjustment.
+    pressure = sys.argv[2:] in (["pressure"], ["pixel-pressure"])
+    cpu_ms = 3250 if pressure else 2500
     profile = root / "costs.csv"
     profile.write_text(
         "group,width,height,operation,backend,trials,median_total_ms,"
         "median_upload_ms,median_kernels_ms,median_download_ms\n"
-        "small,320,240,blur,cpu,10,2500,,,\n"
+        f"small,320,240,blur,cpu,10,{cpu_ms},,,\n"
         "small,320,240,blur,gpu,10,1000,300,400,300\n"
     )
     output = root / scenario
@@ -27,10 +30,17 @@ def exercise(root, scenario):
         assert row["output"] == f"{index}.png"
         assert float(row["latency_ms"]) >= float(row["service_ms"]) > 0
     assert float(rows[1]["gpu_wait_ms"]) > 0
-    assert float(rows[2]["gpu_estimate_ms"]) > float(rows[2]["cpu_estimate_ms"])
-    assert rows[2]["reason"] == "cpu_sooner" or (
-        sys.argv[2:] in (["balanced"], ["ready"], ["guarded"], ["dynamic"], ["pixel-dynamic"]) and rows[2]["reason"] == "moved_to_gpu")
-    if sys.argv[2:]:
+    if pressure:
+        for row in rows:
+            assert None not in row and None not in row.values()
+            assert 0 <= float(row["queue_ms"]) <= float(row["latency_ms"])
+        assert float(rows[2]["cpu_estimate_ms"]) > 1.05 * float(rows[2]["gpu_estimate_ms"])
+        assert rows[2]["reason"] == "gpu_pressure" and rows[2]["backend"] == "cpu"
+    else:
+        assert float(rows[2]["gpu_estimate_ms"]) > float(rows[2]["cpu_estimate_ms"])
+        assert rows[2]["reason"] == "cpu_sooner" or (
+            sys.argv[2:] in (["balanced"], ["ready"], ["guarded"], ["dynamic"], ["pixel-dynamic"]) and rows[2]["reason"] == "moved_to_gpu")
+    if sys.argv[2:] and not pressure:
         assert all(None not in row and None not in row.values() for row in rows)
         assert rows[0]["cpu_wait_margin_ms"] == "0"
         assert rows[0]["gpu_work_margin_ms"] == "0"
