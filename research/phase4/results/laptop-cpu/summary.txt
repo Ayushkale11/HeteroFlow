@@ -1,0 +1,4 @@
+model name	: 13th Gen Intel(R) Core(TM) i7-13650HX
+Affinity 20
+seneca 8 vs 4 CPU throughput +6.32% / +1.32% / +12.20%
+aukerman 8 vs 4 CPU throughput +7.33% / +2.49% / +12.43%

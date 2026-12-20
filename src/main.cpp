@@ -1,5 +1,6 @@
 #include "timing.hpp"
 #include "batch.hpp"
+#include "workers.hpp"
 
 #include <cerrno>
 #include <cctype>
@@ -63,10 +64,29 @@ void save_calibration(const std::filesystem::path& output, const std::string& cs
 } // namespace
 
 int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string(argv[1]) == "--worker-count") {
+        std::cout << workers::automatic() << '\n';
+        return 0;
+    }
+    if (argc >= 2 && std::string(argv[1]) == "--threads") {
+        if (argc < 4 || std::string(argv[2]) != "auto") {
+            std::cerr << "Usage: heteroflow --threads auto <command or image arguments>\n";
+            return 1;
+        }
+        workers::team = workers::automatic();
+        argv += 2;
+        argc -= 2;
+    }
     const std::string operation = argc >= 4 ? argv[3] : "grayscale";
     const std::string backend = argc >= 5 ? argv[4] : "1";
     try {
         const std::string command = argc > 1 ? argv[1] : "";
+        if (command == "--benchmark-threads") {
+            if (argc != 6)
+                throw std::runtime_error("Usage: heteroflow --benchmark-threads <four.csv> <auto.csv> <images> <output>");
+            benchmark(argv[2], argv[5], Benchmark::sobel_validation, argv[4], argv[3]);
+            return 0;
+        }
         if (command == "--benchmark-photos" || command == "--benchmark-congestion" ||
             command == "--benchmark-pixels" || command == "--benchmark-pressure" ||
             command == "--benchmark-operation" || command == "--benchmark-gray-validation" || command == "--benchmark-sobel-validation") {
@@ -143,6 +163,7 @@ int main(int argc, char* argv[]) {
         std::cout << "Width: " << input.cols << ", height: " << input.rows
                   << ", channels: " << input.channels() << '\n';
 
+        if (backend == "4") workers::team = 4;
         Backend mode = Backend::Cpu;
         if (backend == "1") {
             mode = Backend::Single;

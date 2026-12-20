@@ -1,4 +1,5 @@
 #include "timing.hpp"
+#include "workers.hpp"
 #include "cpu.hpp"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ Measurement measure(const cv::Mat& input, Operation operation, Backend backend) 
         throw std::runtime_error("GPU support requires a build with -DHETEROFLOW_CUDA=ON.");
 #endif
     } else {
-        const int workers = backend == Backend::Single ? 1 : 4;
+        const int workers = backend == Backend::Single ? 1 : ::workers::count();
         int gray_workers = 0;
         int filter_workers = workers;
         const cv::Mat gray = grayscale_cpu(input, workers, &gray_workers);
@@ -67,8 +68,8 @@ void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group,
     for (int trial = -1; trial < trials; ++trial) {
         for (auto& path : paths) {
             const Measurement sample = measure(input, operation, path.backend);
-            if (path.backend == Backend::Cpu && sample.cpu_workers != 4) {
-                throw std::runtime_error("Calibration requires four OpenMP workers");
+            if (path.backend == Backend::Cpu && sample.cpu_workers != workers::count()) {
+                throw std::runtime_error(workers::count() == 4 ? "Calibration requires four OpenMP workers" : "OpenMP did not supply the selected team");
             }
             if (cv::countNonZero(sample.image != reference)) {
                 throw std::runtime_error("Calibration output differs from CPU reference");

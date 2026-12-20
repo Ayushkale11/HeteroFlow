@@ -149,7 +149,7 @@ The two gray images look almost identical at this scale. Zoom in where the red a
 ./build/heteroflow <input-image> <output.png> [grayscale|blur|sobel] [1|4|cpu|gpu]
 ```
 
-Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. Both `cpu` and `4` request four workers. Both `blur` and `sobel` include grayscale conversion, so you can pass the original color image directly.
+Use a PNG or JPEG as input and choose a separate PNG for the output. The defaults are `grayscale` and one thread. By default, `cpu` and `4` request four workers. Use `--worker-count` to see the hardware-selected count. Prefix a command with `--threads auto` and use `cpu` to select it, for example `heteroflow --threads auto input.png edges.png sobel cpu`. Explicit `1` and `4` stay fixed. Both `blur` and `sobel` include grayscale conversion, so you can pass the original color image directly.
 
 ## Check the results
 
@@ -203,7 +203,7 @@ Run calibration again to include Sobel. Profiles created before Sobel support st
 
 Pass a CSV filename to protect the previous results. HeteroFlow replaces the file only after the new data has been written and synced successfully. Omit the filename to print the completed CSV to standard output. Shell redirection with `>` truncates an existing file before HeteroFlow starts.
 
-The [calibration run](src/timing.cpp) generates reproducible 320 × 240, 1920 × 1080, and 3840 × 2160 images. Each operation gets one warm-up per backend followed by ten measured trials, alternating which backend goes first. Every result must match the single-threaded reference. Calibration requires four OpenMP workers.
+The [calibration run](src/timing.cpp) generates reproducible 320 × 240, 1920 × 1080, and 3840 × 2160 images. Each operation gets one warm-up per backend followed by ten measured trials, alternating which backend goes first. Every result must match the single-threaded reference. Calibration uses four OpenMP workers by default. Use `--threads auto --calibrate aware.csv` for the hardware-selected team, then use `--threads auto` with that profile when running batches. Recalibrate when changing hardware or worker limits. See the [paired thread experiments](research/phase4/README.md).
 
 Use `median_total_ms` to compare devices. The steady clock starts after decoding and stops when the output is in CPU memory. File I/O and correctness checks fall outside that interval. A single command-line conversion includes startup costs. Calibration reuses the CUDA context, device buffer, and events after warm-up.
 

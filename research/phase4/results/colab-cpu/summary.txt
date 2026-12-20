@@ -1,0 +1,4 @@
+model name	: Intel(R) Xeon(R) CPU @ 2.20GHz
+Affinity 2
+seneca 2 vs 4 CPU throughput -0.61% / -12.64% / +12.89%
+aukerman 2 vs 4 CPU throughput +2.26% / -7.01% / +12.47%

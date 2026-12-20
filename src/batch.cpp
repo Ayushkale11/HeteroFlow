@@ -1,4 +1,5 @@
 #include "batch.hpp"
+#include "workers.hpp"
 #include "pixel_model.hpp"
 #include "operation_policy.hpp"
 #include "fallback.hpp"
@@ -444,7 +445,7 @@ public:
             }
             changed.notify_all();
             auto done = take();
-            if (done.gpu != on_gpu || (!on_gpu && done.result.cpu_workers != 4)) {
+            if (done.gpu != on_gpu || (!on_gpu && done.result.cpu_workers != workers::count())) {
                 throw std::runtime_error("Benchmark warm-up failed");
             }
         }
@@ -684,7 +685,7 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
     size_t gpu_jobs = 0;
     for (const auto& job : finished) {
         if (job.reason == "cuda_fallback" || job.reason == "gpu_unavailable" ||
-            (!job.gpu && job.result.cpu_workers != 4)) {
+            (!job.gpu && job.result.cpu_workers != workers::count())) {
             throw std::runtime_error("Processor availability changed during benchmark");
         }
         if (cv::countNonZero(job.result.image != references.at(job.id - 1))) {
@@ -714,14 +715,17 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
          << gpu_jobs << ',' << elapsed << ',' << p50 << ',' << p95 << ',' << n / elapsed;
     if (sobel_validation) {
         runs << ',' << std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count()
-             << ',' << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count();
+             << ',' << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count() << ',' << workers::count();
     }
     runs << '\n';
 }
 } // namespace
 
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
-               const fs::path& photo_dir) {
+               const fs::path& photo_dir, const fs::path& automatic_profile) {
+    const bool paired_threads = !automatic_profile.empty();
+    const int selected = paired_threads ? workers::automatic() : workers::count();
+    const int initial = workers::count();
     const bool gray_validation = variant == Benchmark::gray_validation;
     const bool sobel_validation = variant == Benchmark::sobel_validation;
     const bool by_operation = variant == Benchmark::operation || gray_validation;
@@ -743,6 +747,16 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (!costs[group].cpu || !costs[group].gpu) {
                 throw std::runtime_error("Benchmark requires a complete CPU and GPU calibration CSV");
             }
+        }
+    }
+    Profile aware;
+    if (paired_threads) {
+        aware = load_profile(automatic_profile, "sobel");
+        for (const auto& entry : profiles.at("sobel")) {
+            const auto& alt = aware.at(entry.first);
+            if (!alt.paired || alt.gpu != entry.second.gpu ||
+                alt.gpu_pixels != entry.second.gpu_pixels || alt.cpu_pixels != entry.second.cpu_pixels)
+                throw std::runtime_error("Thread comparison requires matched GPU and image anchors");
         }
     }
     if (fs::exists(output)) throw std::runtime_error("Choose a new benchmark output directory");
@@ -777,8 +791,13 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
     jobs << '\n';
     runs << std::setprecision(12)
          << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second";
-    if (sobel_validation) runs << ",start_ns,end_ns";
+    if (sobel_validation) runs << ",start_ns,end_ns,cpu_workers";
     runs << '\n';
+    std::ostringstream alt_jobs, alt_runs;
+    if (paired_threads) {
+        alt_jobs << std::setprecision(12) << jobs.str();
+        alt_runs << std::setprecision(12) << runs.str();
+    }
     for (const auto& operation : operations) {
         std::vector<cv::Mat> references;
         for (const auto& image : images) {
@@ -814,9 +833,19 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
                 // Four Williams sequences balance both position and predecessor.
                 auto sequence = policies;
                 if (gray_validation) std::swap(sequence[2], sequence[3]);
-                for (const auto& policy : sequence)
-                    time_workload(inputs, expected, profiles.at(operation), operation, policy,
-                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr, congestion, sobel_validation);
+                for (const auto& policy : sequence) {
+                    // Alternate within matched pairs. Each workload owns and
+                    // joins both worker threads before we change the team.
+                    for (int pass = 0; pass < (paired_threads ? 2 : 1); ++pass) {
+                        const bool adaptive = paired_threads && (trial + pass) % 2 == 0;
+                        if (paired_threads) workers::team = adaptive ? selected : 4;
+                        time_workload(inputs, expected, adaptive ? aware : profiles.at(operation),
+                                      operation, policy, max_in_flight, trial,
+                                      adaptive ? alt_jobs : jobs, adaptive ? alt_runs : runs,
+                                      true, photos ? &order : nullptr, congestion, sobel_validation);
+                    }
+                }
+                if (paired_threads) workers::team = initial;
                 if (sobel_validation) std::next_permutation(policies.begin(), policies.end());
                 else std::rotate(policies.begin(), policies.begin() + 1, policies.end());
             }
@@ -836,14 +865,20 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
         std::cout << "Verified " << operation << " across both workloads and all four modes\n";
     }
     if (!fs::create_directories(output)) throw std::runtime_error("Output directory already exists");
-    const auto save = [&](const char* name, const std::ostringstream& csv) {
-        std::ofstream file;
-        file.exceptions(std::ios::failbit | std::ios::badbit);
-        file.open(output / name);
-        file << csv.str();
-        file.close();
+    const auto save = [](const fs::path& dir, const fs::path& calibration,
+                         const std::ostringstream& events, const std::ostringstream& summaries) {
+        fs::create_directories(dir);
+        const auto write = [&](const char* name, const std::ostringstream& csv) {
+            std::ofstream file;
+            file.exceptions(std::ios::failbit | std::ios::badbit);
+            file.open(dir / name);
+            file << csv.str();
+            file.close();
+        };
+        write("jobs.csv", events);
+        write("runs.csv", summaries);
+        fs::copy_file(calibration, dir / "calibration.csv");
     };
-    save("jobs.csv", jobs);
-    save("runs.csv", runs);
-    fs::copy_file(profile, output / "calibration.csv");
+    save(paired_threads ? output / "four" : output, profile, jobs, runs);
+    if (paired_threads) save(output / "aware", automatic_profile, alt_jobs, alt_runs);
 }
