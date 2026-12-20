@@ -1,6 +1,7 @@
 #include "batch.hpp"
 #include "pixel_model.hpp"
 #include "operation_policy.hpp"
+#include "fallback.hpp"
 #include "uncertainty.hpp"
 
 #include <algorithm>
@@ -129,6 +130,8 @@ struct Job {
     Clock::time_point enqueued;
     Costs wait, estimate;
     Costs scale{1, 1};
+    bool fallback_active = false;
+    size_t cpu_depth = 0, gpu_depth = 0;
 
     Calibration forecast(const Profile& profile) const {
         auto result = profile.at(group);
@@ -176,6 +179,9 @@ bool uses_pressure(const std::string& mode) {
 
 class Scheduler {
     Profile profile;
+    Profile baseline, shadow;
+    FallbackGate gate;
+    const bool fallback_trial;
     PixelCurve cpu_curve, gpu_curve;
     const bool pixel_mode, dynamic_mode, pressure_mode;
     const Operation filter;
@@ -339,8 +345,22 @@ class Scheduler {
                     }
                     // Normalize the observation to the calibration area before the EMA.
                     // A large image must not inflate the next smaller job's estimate.
-                    const double normalized = sample / scale;
+                    const double normalized = gate.active() ? sample : sample / scale;
                     service = service > 0 ? 0.8 * service + 0.2 * normalized : normalized;
+                    if (fallback_trial && !gate.active()) {
+                        auto& raw = shadow.at(job.group);
+                        auto& ema = on_gpu ? raw.gpu : raw.cpu;
+                        ema = 0.8 * ema + 0.2 * sample;
+                        const auto& anchor = baseline.at(job.group);
+                        gate.observe(sample, scale * (on_gpu ? anchor.gpu : anchor.cpu));
+                        if (gate.active()) {
+                            // Preserve references held by the other worker. Its
+                            // active job retains its start-time finish forecast.
+                            for (auto& entry : profile) entry.second = shadow.at(entry.first);
+                            for (auto* queue : {&cpu.pending, &gpu.pending})
+                                for (auto& waiting : *queue) waiting.scale = {1, 1};
+                        }
+                    }
                 }
                 if (job.id && policy == uncertainty::Policy::balanced && gpu_available) {
                     if (mode == "ready" || mode == "guarded" || dynamic_mode) pick_ready(on_gpu);
@@ -358,12 +378,14 @@ class Scheduler {
 
 public:
     Scheduler(Profile costs, Operation operation, const std::string& requested, Execute run)
-        : profile(std::move(costs)), pixel_mode(requested == "pixel" || requested == "pixel-dynamic" ||
+        : profile(std::move(costs)), fallback_trial(requested == "fallback"),
+          pixel_mode(fallback_trial || requested == "pixel" || requested == "pixel-dynamic" ||
               requested == "pixel-pressure" || (requested == "operation" && operation != Operation::Grayscale)),
           dynamic_mode(requested == "dynamic" || requested == "pixel-dynamic"),
           pressure_mode(uses_pressure(requested)),
           filter(operation), mode(requested), execute(run),
           policy(uncertainty::policy(requested)) {
+        if (fallback_trial) baseline = shadow = profile;
         if (pixel_mode) {
             for (const auto& entry : profile) {
                 const auto& point = entry.second;
@@ -444,8 +466,11 @@ public:
         if (!pixel_mode && (mode == "split" || policy == uncertainty::Policy::balanced) &&
             uncertainty::resolution(job.input.total()) == 1) job.group = "hd";
         job.enqueued = Clock::now();
+        job.cpu_depth = cpu.pending.size() + (cpu.expected_finish != Clock::time_point{});
+        job.gpu_depth = gpu.pending.size() + (gpu.expected_finish != Clock::time_point{});
+        job.fallback_active = gate.active();
         auto cost = profile[job.group];
-        if (pixel_mode) {
+        if (pixel_mode && !job.fallback_active) {
             job.scale = {cpu_curve.factor(job.input.total(), cost.cpu_pixels),
                          gpu_curve.factor(job.input.total(), cost.gpu_pixels)};
             cost.cpu *= job.scale.cpu;
@@ -477,7 +502,7 @@ public:
         } else if (mode == "gpu") {
             job.gpu = true;
             job.reason = "forced_gpu";
-        } else if (mode == "operation") {
+        } else if (mode == "operation" || (fallback_trial && !job.fallback_active)) {
             const auto choice = operation_policy::choose(filter, cost.cpu, cost.gpu, job.wait.cpu, job.wait.gpu);
             job.gpu = choice.gpu;
             job.reason = choice.reason;
@@ -625,7 +650,8 @@ namespace {
 void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat>& references,
                    const Profile& profile, const std::string& operation, const std::string& mode,
                    size_t window, int repeat, std::ostream& jobs, std::ostream& runs, bool research,
-                   const std::vector<size_t>* sources = nullptr, bool congestion = false) {
+                   const std::vector<size_t>* sources = nullptr, bool congestion = false,
+                   bool sobel_validation = false) {
     Scheduler scheduler(profile, parse_operation(operation), mode, measure);
     scheduler.start();
     const auto largest = std::max_element(images.begin(), images.end(), [](const auto& a, const auto& b) {
@@ -649,7 +675,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
     while (finished.size() < images.size()) {
         finished.push_back(scheduler.take());
     }
-    const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+    const auto end = Clock::now();
+    const double elapsed = std::chrono::duration<double>(end - start).count();
 
     // Validation, sorting, and CSV writes are outside the timed region.
     const char* workload = window == 1 ? "serial" : "burst";
@@ -675,6 +702,8 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
         if (sources) jobs << ',' << sources->at(job.id - 1) + 1 << ',' << job.vetoes;
         if (congestion) jobs << ',' << job.checks << ',' << job.relaxed << ',' << job.tightened
                              << ',' << job.last_factor;
+        if (sobel_validation) jobs << ',' << (job.fallback_active ? 1 : 0) << ','
+                                   << job.cpu_depth << ',' << job.gpu_depth;
         jobs << '\n';
     }
     std::sort(latencies.begin(), latencies.end());
@@ -682,21 +711,30 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
     const double p50 = (latencies[(n - 1) / 2] + latencies[n / 2]) / 2;
     const double p95 = latencies[(95 * n + 99) / 100 - 1];
     runs << operation << ',' << workload << ',' << mode << ',' << repeat << ',' << n << ','
-         << gpu_jobs << ',' << elapsed << ',' << p50 << ',' << p95 << ',' << n / elapsed << '\n';
+         << gpu_jobs << ',' << elapsed << ',' << p50 << ',' << p95 << ',' << n / elapsed;
+    if (sobel_validation) {
+        runs << ',' << std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count()
+             << ',' << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count();
+    }
+    runs << '\n';
 }
 } // namespace
 
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
                const fs::path& photo_dir) {
-    const bool by_operation = variant == Benchmark::operation;
+    const bool gray_validation = variant == Benchmark::gray_validation;
+    const bool sobel_validation = variant == Benchmark::sobel_validation;
+    const bool by_operation = variant == Benchmark::operation || gray_validation;
     const bool pressure = variant == Benchmark::pressure || by_operation;
     const bool pixels = variant == Benchmark::pixels || pressure;
-    const bool congestion = variant == Benchmark::congestion || pixels;
+    const bool congestion = variant == Benchmark::congestion || pixels || sobel_validation;
     const bool photos = variant == Benchmark::photos || congestion;
     const bool research = variant != Benchmark::original;
     const bool ready = variant == Benchmark::ready;
     const bool compare = variant == Benchmark::comparison || ready;
-    const std::vector<std::string> operations{"grayscale", "blur", "sobel"};
+    std::vector<std::string> operations{"grayscale", "blur", "sobel"};
+    if (gray_validation) operations.resize(1);
+    if (sobel_validation) operations = {"sobel"};
     std::map<std::string, Profile> profiles;
     for (const auto& operation : operations) {
         auto& costs = profiles[operation];
@@ -735,9 +773,12 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
     if (research) prediction_header(jobs);
     if (photos) jobs << ",photo_id,vetoes";
     if (congestion) jobs << ",transfer_checks,relaxed,tightened,last_factor";
+    if (sobel_validation) jobs << ",fallback_active,cpu_depth,gpu_depth";
     jobs << '\n';
     runs << std::setprecision(12)
-         << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second\n";
+         << "operation,workload,mode,repeat,jobs,gpu_jobs,seconds,median_ms,p95_ms,images_per_second";
+    if (sobel_validation) runs << ",start_ns,end_ns";
+    runs << '\n';
     for (const auto& operation : operations) {
         std::vector<cv::Mat> references;
         for (const auto& image : images) {
@@ -754,12 +795,14 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (pressure) policies = {"auto", "pressure", "pixel", "pixel-pressure",
                                       "ready", "guarded", "dynamic", "pixel-dynamic"};
             if (by_operation) policies.push_back("operation");
-            const int trials = by_operation ? 9 : photos ? 8 : compare ? 10 : 5;
+            if (gray_validation) policies = {"auto", "operation", "pixel", "pressure"};
+            if (sobel_validation) policies = {"auto", "fallback", "operation"};
+            const int trials = sobel_validation ? 18 : gray_validation ? 16 : by_operation ? 9 : photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < (congestion ? 4 : 10); ++copy)
                     for (size_t i = 0; i < images.size(); ++i) order.push_back(i);
-                const int seed = by_operation ? 17000 : pressure ? 16000 : pixels ? 15000 :
+                const int seed = sobel_validation ? 19000 : gray_validation ? 18000 : by_operation ? 17000 : pressure ? 16000 : pixels ? 15000 :
                                  congestion ? 14000 : photos ? 13000 : ready ? 12000 :
                                  compare ? 11000 : 1000;
                 std::shuffle(order.begin(), order.end(), std::mt19937(seed + trial));
@@ -768,10 +811,14 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
                     inputs.push_back(images[i]);
                     expected.push_back(references[i]);
                 }
-                for (const auto& policy : policies)
+                // Four Williams sequences balance both position and predecessor.
+                auto sequence = policies;
+                if (gray_validation) std::swap(sequence[2], sequence[3]);
+                for (const auto& policy : sequence)
                     time_workload(inputs, expected, profiles.at(operation), operation, policy,
-                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr, congestion);
-                std::rotate(policies.begin(), policies.begin() + 1, policies.end());
+                                  max_in_flight, trial, jobs, runs, true, photos ? &order : nullptr, congestion, sobel_validation);
+                if (sobel_validation) std::next_permutation(policies.begin(), policies.end());
+                else std::rotate(policies.begin(), policies.begin() + 1, policies.end());
             }
             std::cout << "Verified " << operation << " across " << policies.size() << " scheduling policies\n";
             continue;

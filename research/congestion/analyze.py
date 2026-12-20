@@ -17,14 +17,15 @@ def p95(values):
     return sorted(values)[math.ceil(.95 * len(values)) - 1]
 
 
-def audit(folder, aliases=None, policies=modes, validate_row=validate, trials=8, replay_modes=None):
+def audit(folder, aliases=None, policies=modes, validate_row=validate, trials=8, replay_modes=None,
+          manifest_dir=here, operations=("grayscale", "blur", "sobel")):
     aliases = aliases or {}
     replay_modes = replay_modes or aliases
-    photos = {int(p["id"]): p for p in read(here, "inputs.csv") if p["set"] == folder.name}
+    photos = {int(p["id"]): p for p in read(manifest_dir, "inputs.csv") if p["set"] == folder.name}
     assert len(photos) == 24
     jobs = defaultdict(list)
     summaries = read(folder, "runs.csv")
-    expected = {(op, rep, mode) for op in ("grayscale", "blur", "sobel")
+    expected = {(op, rep, mode) for op in operations
                 for rep in range(1, trials + 1) for mode in policies}
     assert len(summaries) == len(expected)
     runs = {(r["operation"],int(r["repeat"]),r["mode"]): r for r in summaries}

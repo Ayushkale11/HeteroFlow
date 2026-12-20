@@ -39,9 +39,9 @@ def validate_choice(row):
     assert row["backend"] == ("gpu" if gpu_choice else "cpu")
 
 
-def check(folder):
-    jobs, runs = audit(folder, aliases, modes, validate_choice, trials,
-                       dict(aliases, operation="auto"))
+def audit_trials(folder, policies=modes, repeats=trials, **kwargs):
+    jobs, runs = audit(folder, aliases, policies, validate_choice, repeats,
+                       dict(aliases, operation="auto"), **kwargs)
     anchors = {(r["operation"], r["backend"], r["group"]):
                (int(r["width"])*int(r["height"]), float(r["median_total_ms"]))
                for r in read(folder, "calibration.csv")}
@@ -56,6 +56,11 @@ def check(folder):
             else:
                 assert j["reason"] != "gpu_pressure"
             assert 0 <= float(j["queue_ms"]) <= float(j["latency_ms"])
+    return jobs, runs
+
+
+def check(folder, **kwargs):
+    jobs, runs = audit_trials(folder, **kwargs)
     output = {}
     print("Medians", *metrics, "overrides")
     for op in ("blur", "grayscale", "sobel"):

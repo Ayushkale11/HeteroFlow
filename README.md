@@ -85,6 +85,10 @@ The [GPU queue experiment](research/pressure/README.md) adds `pressure` and `pix
 
 The experimental [operation-aware scheduler](research/operation/README.md) selects a rule for each filter. Use `operation` as the batch mode to try guarded GPU queue relief for grayscale, earliest predicted finish for Gaussian blur and a bounded GPU preference for Sobel. Use `--benchmark-operation` to compare all nine policies on the same native images.
 
+The [independent validation study](research/validation/README.md) revisits NASA grayscale with balanced execution orders and tests all nine modes on Seneca and Aukerman. No throughput gain over `auto` was conclusive on the new collections. Seneca Sobel throughput fell 13.11%. Keep `auto` for general use.
+
+[Phase 2](research/phase2/README.md) repeated Sobel under CPU and GPU monitoring. The earlier Seneca regression did not recur. The experimental fallback switched in every trial without a consistent advantage over staying with `operation`. Run `--benchmark-sobel-validation` to compare the three strategies.
+
 The [Week 11 comparison](research/week11/README.md) tests separate 720p estimates (`split`), capped uncertainty adjustments with idle-worker reassignment (`balanced`) and choosing again when a worker finishes (`ready`). Across two experiments, no new policy consistently improved on `auto`. Use `--benchmark-compare` and `--benchmark-ready` to reproduce the two stages.
 
 For the research extension, see the [Week 9 literature review](research/week9/README.md) and [Week 10 adaptive scheduler and pilot results](research/week10/README.md). The experimental batch modes are `adaptive`, `wait-only`, `work-only` and `total-error`. Use `--benchmark-adaptive` for the longer comparison. The original `auto` policy had lower p95 latency than `adaptive` on all three pilot workloads.

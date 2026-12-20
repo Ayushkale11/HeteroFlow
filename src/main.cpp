@@ -69,14 +69,16 @@ int main(int argc, char* argv[]) {
         const std::string command = argc > 1 ? argv[1] : "";
         if (command == "--benchmark-photos" || command == "--benchmark-congestion" ||
             command == "--benchmark-pixels" || command == "--benchmark-pressure" ||
-            command == "--benchmark-operation") {
+            command == "--benchmark-operation" || command == "--benchmark-gray-validation" || command == "--benchmark-sobel-validation") {
             if (argc != 5)
-                throw std::runtime_error("Usage: heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation <calibration.csv> <input-dir> <new-dir>");
+                throw std::runtime_error("Usage: heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation|--benchmark-gray-validation|--benchmark-sobel-validation <calibration.csv> <input-dir> <new-dir>");
             auto variant = Benchmark::photos;
             if (command == "--benchmark-congestion") variant = Benchmark::congestion;
             if (command == "--benchmark-pixels") variant = Benchmark::pixels;
             if (command == "--benchmark-pressure") variant = Benchmark::pressure;
             if (command == "--benchmark-operation") variant = Benchmark::operation;
+            if (command == "--benchmark-gray-validation") variant = Benchmark::gray_validation;
+            if (command == "--benchmark-sobel-validation") variant = Benchmark::sobel_validation;
             benchmark(argv[2], argv[4], variant, argv[3]);
             return 0;
         }
@@ -118,7 +120,7 @@ int main(int argc, char* argv[]) {
                          "       heteroflow <input-image> <output.png> blur gpu-shared\n"
                          "       heteroflow --calibrate [output.csv]\n"
                          "       heteroflow --benchmark|--benchmark-adaptive|--benchmark-compare|--benchmark-ready <calibration.csv> <new-dir>\n"
-                         "       heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation <calibration.csv> <input-dir> <new-dir>\n"
+                         "       heteroflow --benchmark-photos|--benchmark-congestion|--benchmark-pixels|--benchmark-pressure|--benchmark-operation|--benchmark-gray-validation|--benchmark-sobel-validation <calibration.csv> <input-dir> <new-dir>\n"
                          "       heteroflow --batch <input-dir> <output-dir> grayscale|blur|sobel auto|service|cpu|gpu|adaptive|wait-only|work-only|total-error|split|balanced|ready|guarded|dynamic|pixel|pixel-dynamic|pressure|pixel-pressure|operation [calibration.csv]\n";
             return 1;
         }

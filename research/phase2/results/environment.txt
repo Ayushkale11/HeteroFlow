@@ -1,0 +1,5 @@
+name, driver_version, power.limit [W]
+NVIDIA GeForce RTX 3050 6GB Laptop GPU, 616.87, [N/A]
+CPU(s):                               20
+Model name:                           13th Gen Intel(R) Core(TM) i7-13650HX
+NUMA node0 CPU(s):                    0-19
