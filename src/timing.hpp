@@ -20,4 +20,4 @@ inline Measurement measure(const cv::Mat& input, bool blur, Backend backend) {
 using Execute = Measurement (*)(const cv::Mat&, Operation, Backend);
 using Samples = std::array<double, 10>;
 double median(Samples values);
-std::string calibrate();
+std::string calibrate(const std::string& image_directory = "");

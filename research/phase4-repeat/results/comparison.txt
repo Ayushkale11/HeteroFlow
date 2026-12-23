@@ -1,0 +1,29 @@
+Hardware-selected vs four workers. Paired change / 95% lower / upper.
+seneca four: 4 workers
+seneca aware: 8 workers
+seneca auto ips +0.41% / -4.48% / +5.65%
+seneca auto p95 +3.35% / -6.75% / +14.29%
+seneca auto mean_wait -1.09% / -6.13% / +4.13%
+seneca auto cpu_service -20.14% / -25.24% / -14.69%
+seneca operation ips +1.92% / -3.87% / +8.23%
+seneca operation p95 -4.90% / -14.52% / +5.64%
+seneca operation mean_wait -2.43% / -8.18% / +3.56%
+seneca operation cpu_service -20.86% / -27.33% / -14.69%
+seneca fallback ips -1.91% / -6.01% / +2.86%
+seneca fallback p95 +7.70% / -2.41% / +18.33%
+seneca fallback mean_wait +1.81% / -2.82% / +6.17%
+seneca fallback cpu_service -19.39% / -23.95% / -14.73%
+aukerman four: 4 workers
+aukerman aware: 8 workers
+aukerman auto ips +0.03% / -4.92% / +5.53%
+aukerman auto p95 +3.97% / -5.09% / +14.64%
+aukerman auto mean_wait -0.02% / -5.14% / +5.02%
+aukerman auto cpu_service -18.26% / -22.23% / -14.34%
+aukerman operation ips -4.31% / -7.73% / -0.84%
+aukerman operation p95 +8.61% / +0.26% / +17.64%
+aukerman operation mean_wait +3.94% / +0.68% / +7.37%
+aukerman operation cpu_service -17.41% / -20.12% / -14.41%
+aukerman fallback ips -2.70% / -7.50% / +2.24%
+aukerman fallback p95 +2.42% / -6.71% / +12.93%
+aukerman fallback mean_wait +2.58% / -2.16% / +7.58%
+aukerman fallback cpu_service -16.68% / -19.71% / -13.67%

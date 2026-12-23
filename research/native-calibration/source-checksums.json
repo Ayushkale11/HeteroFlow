@@ -1,0 +1,20 @@
+{
+  "CMakeLists.txt": "c416f617b85c6a6e13cb9fbd19654be93f0913740fc2f424acf49c004f1bde92",
+  "src/batch.cpp": "b70a80cdccc7d5a94a2f1fbc4c53f1cdb7ea4af8e7edc2ccbc283cc7a39965f6",
+  "src/batch.hpp": "2c6a6262a706d0a95aad6bbbdcf7bf19b70f1bfe9dbb5ac6b3165c4e37e11e06",
+  "src/blur_benchmark.cpp": "233e89e5bd864bd1cd00288bf22726c4f7e308378d9a345f1249bad9e5ae2255",
+  "src/cpu.cpp": "653dc85aafe3d891c85bc573b7a11451df8d13d6658db65a8c505b95f4baf4aa",
+  "src/cpu.hpp": "11b85babab54c23c14f4861a25eacd2d24d73eed15f852909b1b60306918e3f5",
+  "src/fallback.hpp": "7d98dc26cd1d947638558daeee6b661829138f20cddc23b97b1e852aae09ee2d",
+  "src/gpu.hpp": "21d5287325a51d51bcb1149a082ede0f03e8e64288439a118e0d627cd10a872a",
+  "src/kernels.cu": "1d746353d7dc56b399228af92c78e6c96aa62cd7c14e2e6891160ba343628518",
+  "src/main.cpp": "28d3579731b12db0ff598be536d1753cd6a0ba7f30fbbccda0aed5ce620e91a4",
+  "src/native_calibration.cpp": "8b6cc40448049a95e433e5b4dd8d37a7e8f1afc4273ec1afc7a17e5b1152f729",
+  "src/operation.hpp": "758e4b3a1514e3989125acf1451404335a73248f2a3e9412320ee1f3096168a9",
+  "src/operation_policy.hpp": "a0651bdf5f39edc6ab1f5fba074d7ac936ac2ac87ccd9ace4a209075478848df",
+  "src/pixel_model.hpp": "3cbbc6078726b3e8bbc20c4a006a21fa9842a69ed1f26cfba94c59d258365496",
+  "src/timing.cpp": "82ba893a607cc5ac1355605f395ab40ec10ee99c90523a316fb70cfdaf0ea56a",
+  "src/timing.hpp": "87effec8e2a287fcda5a25ebe3f5a7600f0e158f13309dd0ca9d887e633cf1e7",
+  "src/uncertainty.hpp": "b38623ea47700e36653292b6bf470c274e49274938c19704bba1a5640625f143",
+  "src/workers.hpp": "65d8a88adc636279122590fd0e9bdf91d473c360b77ea2e48d84b889755b1dcc"
+}

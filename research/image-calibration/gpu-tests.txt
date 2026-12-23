@@ -1,0 +1,58 @@
+Internal ctest changing into directory: /mnt/d/HeteroFlow/build/gpu
+Test project /mnt/d/HeteroFlow/build/gpu
+      Start  1: operation_policy
+ 1/26 Test  #1: operation_policy .................   Passed    0.01 sec
+      Start  2: worker_selection
+ 2/26 Test  #2: worker_selection .................   Passed    0.01 sec
+      Start  3: worker_limits
+ 3/26 Test  #3: worker_limits ....................   Passed    0.95 sec
+      Start  4: fallback_gate
+ 4/26 Test  #4: fallback_gate ....................   Passed    0.01 sec
+      Start  5: pixel_prediction
+ 5/26 Test  #5: pixel_prediction .................   Passed    0.01 sec
+      Start  6: uncertainty_history
+ 6/26 Test  #6: uncertainty_history ..............   Passed    0.01 sec
+      Start  7: calibration_median
+ 7/26 Test  #7: calibration_median ...............   Passed    0.06 sec
+      Start  8: calibration_csv
+ 8/26 Test  #8: calibration_csv ..................   Passed   10.79 sec
+      Start  9: busy_queue_recovery
+ 9/26 Test  #9: busy_queue_recovery ..............   Passed    1.86 sec
+      Start 10: adaptive_queue_recovery
+10/26 Test #10: adaptive_queue_recovery ..........   Passed    2.02 sec
+      Start 11: balanced_queue_recovery
+11/26 Test #11: balanced_queue_recovery ..........   Passed    2.03 sec
+      Start 12: ready_queue_recovery
+12/26 Test #12: ready_queue_recovery .............   Passed    1.92 sec
+      Start 13: guarded_queue_recovery
+13/26 Test #13: guarded_queue_recovery ...........   Passed    1.93 sec
+      Start 14: dynamic_queue_recovery
+14/26 Test #14: dynamic_queue_recovery ...........   Passed    1.85 sec
+      Start 15: pixel_queue_recovery
+15/26 Test #15: pixel_queue_recovery .............   Passed    1.07 sec
+      Start 16: pressure_queue_recovery
+16/26 Test #16: pressure_queue_recovery ..........   Passed    1.76 sec
+      Start 17: pixel-pressure_queue_recovery
+17/26 Test #17: pixel-pressure_queue_recovery ....   Passed    1.78 sec
+      Start 18: operation_queue_recovery
+18/26 Test #18: operation_queue_recovery .........   Passed    1.04 sec
+      Start 19: gpu_pixels
+19/26 Test #19: gpu_pixels .......................   Passed    0.68 sec
+      Start 20: grayscale_pixels
+20/26 Test #20: grayscale_pixels .................   Passed    0.01 sec
+      Start 21: blur_pixels
+21/26 Test #21: blur_pixels ......................   Passed    0.01 sec
+      Start 22: sobel_pixels
+22/26 Test #22: sobel_pixels .....................   Passed    0.01 sec
+      Start 23: blur_and_thread_agreement
+23/26 Test #23: blur_and_thread_agreement ........   Passed    0.01 sec
+      Start 24: batch_routing
+24/26 Test #24: batch_routing ....................   Passed   22.30 sec
+      Start 25: cli_images
+25/26 Test #25: cli_images .......................   Passed    0.78 sec
+      Start 26: image_calibration_cli
+26/26 Test #26: image_calibration_cli ............   Passed    3.02 sec
+
+100% tests passed, 0 tests failed out of 26
+
+Total Test time (real) =  56.36 sec

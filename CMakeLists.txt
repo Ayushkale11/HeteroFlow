@@ -16,7 +16,7 @@ target_include_directories(heteroflow_cpu PUBLIC src ${OPENCV_INCLUDE_DIR})
 target_link_libraries(heteroflow_cpu PUBLIC ${OPENCV_CORE} PRIVATE OpenMP::OpenMP_CXX)
 
 add_library(heteroflow_timing src/timing.cpp)
-target_link_libraries(heteroflow_timing PUBLIC heteroflow_cpu)
+target_link_libraries(heteroflow_timing PUBLIC heteroflow_cpu ${OPENCV_IMGCODECS})
 find_package(Threads REQUIRED)
 add_executable(heteroflow src/main.cpp src/batch.cpp)
 target_link_libraries(heteroflow PRIVATE heteroflow_timing ${OPENCV_IMGCODECS} Threads::Threads)
@@ -122,4 +122,14 @@ if(BUILD_TESTING)
         "-DCOMPARE=$<TARGET_FILE:compare_png>"
         "-DSAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/samples"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_test.cmake")
+endif()
+
+if(BUILD_TESTING AND Python3_Interpreter_FOUND)
+    add_test(NAME image_calibration_cli COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/image_calibration_test.py" "$<TARGET_FILE:heteroflow>")
+endif()
+
+if(HETEROFLOW_CUDA)
+    add_executable(native_calibration src/native_calibration.cpp)
+    target_link_libraries(native_calibration PRIVATE heteroflow_timing Threads::Threads)
 endif()

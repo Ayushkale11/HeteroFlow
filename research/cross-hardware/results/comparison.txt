@@ -1,0 +1,4 @@
+4 seneca images_per_second: +31.67% / +10.69% / +57.17%
+4 seneca p95_ms: -40.64% / -49.93% / -28.93%
+4 aukerman images_per_second: +17.69% / +12.42% / +23.28%
+4 aukerman p95_ms: -28.53% / -33.62% / -23.76%

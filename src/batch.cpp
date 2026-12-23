@@ -724,6 +724,10 @@ void time_workload(const std::vector<cv::Mat>& images, const std::vector<cv::Mat
 void benchmark(const fs::path& profile, const fs::path& output, Benchmark variant,
                const fs::path& photo_dir, const fs::path& automatic_profile) {
     const bool paired_threads = !automatic_profile.empty();
+    const char* ablation_env = std::getenv("HETEROFLOW_ABLATION");
+    const int ablation = ablation_env ? std::stoi(ablation_env) : 0;
+    if (ablation && (!paired_threads || (ablation != 1 && ablation != 2 && ablation != 4)))
+        throw std::runtime_error("Ablation requires paired benchmark and variant 1, 2 or 4");
     const int selected = paired_threads ? workers::automatic() : workers::count();
     const int initial = workers::count();
     const bool gray_validation = variant == Benchmark::gray_validation;
@@ -816,7 +820,8 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
             if (by_operation) policies.push_back("operation");
             if (gray_validation) policies = {"auto", "operation", "pixel", "pressure"};
             if (sobel_validation) policies = {"auto", "fallback", "operation"};
-            const int trials = sobel_validation ? 18 : gray_validation ? 16 : by_operation ? 9 : photos ? 8 : compare ? 10 : 5;
+            if (ablation) policies = {"operation"};
+            const int trials = ablation ? 12 : sobel_validation ? 18 : gray_validation ? 16 : by_operation ? 9 : photos ? 8 : compare ? 10 : 5;
             for (int trial = 1; trial <= trials; ++trial) {
                 std::vector<size_t> order;
                 for (int copy = 0; copy < (congestion ? 4 : 10); ++copy)
@@ -838,13 +843,15 @@ void benchmark(const fs::path& profile, const fs::path& output, Benchmark varian
                     // joins both worker threads before we change the team.
                     for (int pass = 0; pass < (paired_threads ? 2 : 1); ++pass) {
                         const bool adaptive = paired_threads && (trial + pass) % 2 == 0;
-                        if (paired_threads) workers::team = adaptive ? selected : 4;
+                        if (paired_threads) workers::team = ablation ? selected : adaptive ? selected : 4;
+                        operation_policy::experiment = ablation ? (adaptive ? ablation : 3) : 0;
                         time_workload(inputs, expected, adaptive ? aware : profiles.at(operation),
                                       operation, policy, max_in_flight, trial,
                                       adaptive ? alt_jobs : jobs, adaptive ? alt_runs : runs,
                                       true, photos ? &order : nullptr, congestion, sobel_validation);
                     }
                 }
+                operation_policy::experiment = 0;
                 if (paired_threads) workers::team = initial;
                 if (sobel_validation) std::next_permutation(policies.begin(), policies.end());
                 else std::rotate(policies.begin(), policies.begin() + 1, policies.end());

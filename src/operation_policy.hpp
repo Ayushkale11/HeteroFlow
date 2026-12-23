@@ -5,6 +5,9 @@
 
 namespace operation_policy {
 
+// Research ablation selected only by the benchmark driver.
+inline int experiment = 0;
+
 struct Decision {
     bool gpu;
     const char* reason;
@@ -21,9 +24,9 @@ inline Decision choose(Operation filter, double cpu, double gpu, double cpu_wait
             return {false, "gray_pressure"};
         return {true, "gray_gpu"};
     }
-    if (filter == Operation::Sobel && gpu < cpu) {
+    if (filter == Operation::Sobel && gpu < cpu && experiment != 1) {
         // Bound the extra wait by a quarter of one GPU service.
-        const double credit = 0.25 * std::min(cpu - gpu, gpu);
+        const double credit = 0.25 * (experiment == 2 ? gpu : std::min(cpu - gpu, gpu));
         if (c <= g && g - c < credit) return {true, "sobel_gpu_margin"};
     }
     return c <= g ? Decision{false, "cpu_sooner"} : Decision{true, "gpu_sooner"};

@@ -1,0 +1,4 @@
+seneca four early CPU actual/predicted median 1.673
+seneca aware early CPU actual/predicted median 2.034
+aukerman four early CPU actual/predicted median 1.542
+aukerman aware early CPU actual/predicted median 1.857

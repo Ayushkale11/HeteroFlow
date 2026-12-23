@@ -9,6 +9,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+#include <filesystem>
+#include <opencv2/imgcodecs.hpp>
 
 Measurement measure(const cv::Mat& input, Operation operation, Backend backend) {
     Measurement result;
@@ -57,15 +59,19 @@ struct Series {
     Samples total{}, upload{}, kernels{}, download{};
 };
 
-void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group, const std::string& name) {
+void calibrate_group(std::ostream& csv, const std::vector<cv::Mat>& inputs, const char* group, const std::string& name) {
     const auto operation = parse_operation(name);
-    const cv::Mat reference = measure(input, operation, Backend::Single).image;
+    std::vector<cv::Mat> references;
+    for (const auto& input : inputs) references.push_back(measure(input, operation, Backend::Single).image);
     std::vector<Series> paths{{Backend::Cpu}};
 #ifdef HETEROFLOW_CUDA
     paths.push_back({Backend::Gpu});
 #endif
     // Round -1 warms each backend. Alternate the first backend on successive rounds.
     for (int trial = -1; trial < trials; ++trial) {
+        const size_t index = trial < 0 ? 0 : size_t(trial) % inputs.size();
+        const auto& input = inputs[index];
+        const auto& reference = references[index];
         for (auto& path : paths) {
             const Measurement sample = measure(input, operation, path.backend);
             if (path.backend == Backend::Cpu && sample.cpu_workers != workers::count()) {
@@ -92,7 +98,7 @@ void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group,
     }
     for (const auto& path : paths) {
         const bool gpu = path.backend == Backend::Gpu;
-        csv << group << ',' << input.cols << ',' << input.rows << ','
+        csv << group << ',' << inputs[0].cols << ',' << inputs[0].rows << ','
             << name << ',' << (gpu ? "gpu" : "cpu")
             << ',' << trials << ',' << median(path.total) << ',';
         if (gpu) {
@@ -106,7 +112,7 @@ void calibrate_group(std::ostream& csv, const cv::Mat& input, const char* group,
 }
 } // namespace
 
-std::string calibrate() {
+std::string calibrate(const std::string& image_directory) {
     std::ostringstream csv;
     csv.exceptions(std::ios::badbit | std::ios::failbit);
     csv << "group,width,height,operation,backend,trials,median_total_ms,"
@@ -122,8 +128,23 @@ std::string calibrate() {
                               Group{"large", 3840, 2160}}) {
         cv::Mat input(group.height, group.width, CV_8UC3);
         rng.fill(input, cv::RNG::UNIFORM, 0, 256);
+        std::vector<cv::Mat> images;
+        if (image_directory.empty()) images.push_back(input);
+        else {
+            std::vector<std::filesystem::path> paths;
+            for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(image_directory)/group.name))
+                if (entry.is_regular_file()) paths.push_back(entry.path());
+            std::sort(paths.begin(), paths.end());
+            if (paths.empty() || paths.size() > 10) throw std::runtime_error("Each calibration group needs 1 to 10 images");
+            for (const auto& path : paths) {
+                auto image = cv::imread(path.string(), cv::IMREAD_COLOR);
+                if (image.empty() || image.cols != group.width || image.rows != group.height)
+                    throw std::runtime_error("Invalid calibration image or dimensions");
+                images.push_back(image);
+            }
+        }
         for (const auto* name : {"grayscale", "blur", "sobel"}) {
-            calibrate_group(csv, input, group.name, name);
+            calibrate_group(csv, images, group.name, name);
         }
     }
     return csv.str();

@@ -1,0 +1,26 @@
+{
+  "seneca": {
+    "four": {
+      "samples": 84,
+      "median_actual_over_prediction": 2.2853904772069518,
+      "median_absolute_relative_error": 1.2853904772069518
+    },
+    "aware": {
+      "samples": 80,
+      "median_actual_over_prediction": 1.654376396470536,
+      "median_absolute_relative_error": 0.654376396470536
+    }
+  },
+  "aukerman": {
+    "four": {
+      "samples": 80,
+      "median_actual_over_prediction": 2.644487126536453,
+      "median_absolute_relative_error": 1.6444871265364531
+    },
+    "aware": {
+      "samples": 71,
+      "median_actual_over_prediction": 1.9746482454587873,
+      "median_absolute_relative_error": 0.9746482454587873
+    }
+  }
+}

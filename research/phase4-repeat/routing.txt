@@ -1,0 +1,8 @@
+seneca four operation: GPU jobs per trial 61.89, fallback active jobs 0, GPU margin choices 132
+seneca four fallback: GPU jobs per trial 61.89, fallback active jobs 1314, GPU margin choices 46
+seneca aware operation: GPU jobs per trial 53.83, fallback active jobs 0, GPU margin choices 38
+seneca aware fallback: GPU jobs per trial 52.67, fallback active jobs 1315, GPU margin choices 4
+aukerman four operation: GPU jobs per trial 63.56, fallback active jobs 0, GPU margin choices 152
+aukerman four fallback: GPU jobs per trial 63.06, fallback active jobs 1314, GPU margin choices 64
+aukerman aware operation: GPU jobs per trial 55.00, fallback active jobs 0, GPU margin choices 45
+aukerman aware fallback: GPU jobs per trial 55.22, fallback active jobs 1314, GPU margin choices 10

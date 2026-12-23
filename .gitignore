@@ -1,1 +1,7 @@
 /build/
+/.codex/
+__pycache__/
+*.py[cod]
+*.doc
+*.docx
+*.pdf

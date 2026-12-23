@@ -1,0 +1,4 @@
+seneca four: GPU jobs/batch 51.75; queue mean 29.604 ms; CPU service mean 11.166 ms
+seneca aware: GPU jobs/batch 52.75; queue mean 28.224 ms; CPU service mean 10.851 ms
+aukerman four: GPU jobs/batch 52.08; queue mean 89.202 ms; CPU service mean 34.309 ms
+aukerman aware: GPU jobs/batch 53.42; queue mean 84.990 ms; CPU service mean 33.414 ms

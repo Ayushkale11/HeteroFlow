@@ -121,6 +121,11 @@ int main(int argc, char* argv[]) {
             }
             return run_batch(argv[2], argv[3], argv[4], argv[5], argc == 7 ? argv[6] : "");
         }
+        if (command == "--calibrate-images") {
+            if (argc != 4) throw std::runtime_error("Usage: --calibrate-images <groups-directory> <output.csv>");
+            save_calibration(argv[3], calibrate(argv[2]));
+            return 0;
+        }
         if (argc >= 2 && std::string(argv[1]) == "--calibrate") {
             if (argc > 3 || (argc == 3 && extension_of(argv[2]) != ".csv")) {
                 throw std::runtime_error("Usage: heteroflow --calibrate [output.csv]");

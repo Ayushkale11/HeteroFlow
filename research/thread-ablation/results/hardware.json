@@ -1,0 +1,13 @@
+{
+  "commit": "3156ef0d80045cad0ae4e0991fabb974ea048923 + phase4 checksums",
+  "cpu": "13th Gen Intel(R) Core(TM) i7-13650HX",
+  "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+  "cuda_arch": "86",
+  "driver": "616.87",
+  "cpu_affinity_count": 20,
+  "cpu_quota": "unknown",
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Fri_Feb_21_20:23:50_PST_2025\nCuda compilation tools, release 12.8, V12.8.93\nBuild cuda_12.8.r12.8/compiler.35583870_0",
+  "compiler": "g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0",
+  "python": "3.10.12"
+}

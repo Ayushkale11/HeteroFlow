@@ -1,0 +1,6 @@
+seneca four {'2'} workers, 34 early CPU jobs, median error 89.23%
+seneca aware no early CPU jobs
++31.67% / +10.69% / +57.17%
+aukerman four {'2'} workers, 24 early CPU jobs, median error 83.45%
+aukerman aware no early CPU jobs
++17.69% / +12.42% / +23.28%

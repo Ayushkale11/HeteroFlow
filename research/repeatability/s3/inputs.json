@@ -1,0 +1,42 @@
+[
+  {
+    "path": "build/highres/nasa-native/01.png",
+    "sha256": "cbf51b1f9363b796249e1812616497606d3e13adbb3a900ea0fec5cbf5ebe226"
+  },
+  {
+    "path": "build/highres/nasa-native/02.png",
+    "sha256": "e2486520455f4d802c3656f2137819ae342702ac91f4fa31346b80be7897a5cd"
+  },
+  {
+    "path": "build/highres/nasa-native/03.png",
+    "sha256": "6296cca1c5c4670e991e5d216b71e8a70127225bcfd9cbec946fc39be297b99c"
+  },
+  {
+    "path": "build/highres/nasa-native/04.png",
+    "sha256": "de04ad4fedea0c0cfc3f622bdd220222962fb93db5736ded99027e5f3bd06114"
+  },
+  {
+    "path": "build/highres/nasa-native/05.png",
+    "sha256": "0b67b15a40104d5a88df39ad0ae23dee585aa4cefb92b0c0b7d5567fc7b3ccd7"
+  },
+  {
+    "path": "build/highres/nasa-native/06.png",
+    "sha256": "be229ad8c25afaacb8ae7f635a7a4860b265d0965d6d276725fdb707fd0821b5"
+  },
+  {
+    "path": "build/highres/nasa-native/07.png",
+    "sha256": "d59425315c484eb27366fc6bd7572085e54803f0887d17054991776cd60c0b3a"
+  },
+  {
+    "path": "build/highres/nasa-native/08.png",
+    "sha256": "53bf06f14a8f4016de6dd7a873617590b17b773ef72ef0ff286d07a8007c04b5"
+  },
+  {
+    "path": "build/highres/nasa-native/09.png",
+    "sha256": "ba4cc1bb80f73cca2a01bf8d90a248b89be22007142c4bade3a19556f92c5981"
+  },
+  {
+    "path": "build/highres/nasa-native/10.png",
+    "sha256": "00d38e5d45ebaed241f30060fff1568df1104064a1f78cc6fe21a72547e6ec0e"
+  }
+]

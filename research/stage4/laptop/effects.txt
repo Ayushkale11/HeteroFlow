@@ -1,0 +1,12 @@
+seneca operation 29.57 ips, 576 GPU jobs, +0.00% / +0.00% / +0.00%
+seneca no_queue 23.70 ips, 905 GPU jobs, +24.77% / +13.38% / +36.53%
+seneca no_native 25.52 ips, 586 GPU jobs, +15.87% / -2.12% / +46.15%
+seneca no_pixel 25.75 ips, 594 GPU jobs, +14.82% / -7.47% / +52.62%
+seneca no_margin 26.34 ips, 551 GPU jobs, +12.29% / -18.42% / +60.55%
+seneca no_update 22.30 ips, 622 GPU jobs, +32.62% / +9.63% / +74.15%
+aukerman operation 26.06 ips, 588 GPU jobs, +0.00% / +0.00% / +0.00%
+aukerman no_queue 19.79 ips, 899 GPU jobs, +31.71% / +2.86% / +69.60%
+aukerman no_native 36.08 ips, 615 GPU jobs, -27.76% / -44.54% / -8.68%
+aukerman no_pixel 30.64 ips, 614 GPU jobs, -14.95% / -37.54% / +9.86%
+aukerman no_margin 24.86 ips, 623 GPU jobs, +4.84% / -18.77% / +45.73%
+aukerman no_update 23.00 ips, 640 GPU jobs, +13.30% / -11.06% / +49.59%

@@ -24,4 +24,10 @@ int main() {
     check(choose(Op::Sobel, 9, 8, 0, 1.5), false, "cpu_sooner");
     check(choose(Op::Sobel, 8, 9, 0, 0), false, "cpu_sooner");
     check(choose(Op::Sobel, 20, 8, 4, 0), true, "gpu_sooner");
+    operation_policy::experiment = 1;
+    check(choose(Op::Sobel, 20, 8, 0, 13), false, "cpu_sooner");
+    operation_policy::experiment = 2;
+    check(choose(Op::Sobel, 9, 8, 0, 1.5), true, "sobel_gpu_margin");
+    check(choose(Op::Sobel, 9, 8, 0, 3), false, "cpu_sooner");
+    operation_policy::experiment = 0;
 }
